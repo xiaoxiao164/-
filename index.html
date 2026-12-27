@@ -1,0 +1,2070 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D 掠夺模拟器 - Heist Simulator</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { overflow: hidden; background: #000; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; cursor: none; }
+        #gameCanvas { display: block; }
+
+        /* 准星 */
+        #crosshair {
+            position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            width: 24px; height: 24px; pointer-events: none; z-index: 100;
+            transition: transform 0.05s;
+        }
+        #crosshair::before, #crosshair::after { content: ''; position: absolute; background: rgba(255,255,255,0.85); }
+        #crosshair::before { width: 2px; height: 24px; left: 50%; transform: translateX(-50%); }
+        #crosshair::after { width: 24px; height: 2px; top: 50%; transform: translateY(-50%); }
+        #crosshair.shoot { transform: translate(-50%, -50%) scale(1.5); }
+        #crosshair.hit::before, #crosshair.hit::after { background: #ff3333; }
+
+        /* UI */
+        #ui { position: fixed; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 50; }
+
+        #topBar {
+            position: fixed; top: 20px; left: 20px; right: 20px;
+            display: flex; justify-content: space-between; align-items: flex-start;
+        }
+        .stat-box {
+            background: rgba(0,0,0,0.7); border: 2px solid #333; border-radius: 8px;
+            padding: 12px 20px; color: #fff; min-width: 140px;
+        }
+        .stat-box h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 2px; color: #888; margin-bottom: 5px; }
+        .stat-value { font-size: 24px; font-weight: bold; }
+        #moneyValue { color: #00ff88; }
+        #healthValue { color: #44aaff; }
+
+        #wantedStars { display: flex; gap: 5px; margin-top: 5px; }
+        .star { font-size: 20px; color: #444; transition: color 0.3s; }
+        .star.active { color: #ff4444; text-shadow: 0 0 10px #ff4444; }
+
+        /* 武器信息 */
+        #weaponUI {
+            position: fixed; bottom: 25px; right: 25px; text-align: right; color: #fff;
+            background: rgba(0,0,0,0.6); border: 2px solid #444; border-radius: 8px; padding: 12px 18px;
+        }
+        #weaponName { font-size: 14px; color: #ffaa00; font-weight: bold; letter-spacing: 1px; }
+        #ammoCount { font-size: 28px; font-weight: bold; }
+        #ammoCount.low { color: #ff4444; }
+
+        /* 载具UI */
+        #vehicleUI {
+            position: fixed; bottom: 25px; left: 25px; background: rgba(0,0,0,0.7);
+            border: 2px solid #444; border-radius: 8px; padding: 12px 20px; color: #fff;
+            opacity: 0; transition: opacity 0.3s;
+        }
+        #vehicleUI.visible { opacity: 1; }
+        #vehicleUI h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 2px; color: #888; margin-bottom: 5px; }
+        #vehicleSpeed { font-size: 24px; font-weight: bold; color: #ffaa00; }
+
+        /* 交互提示 */
+        #interactionPrompt {
+            position: fixed; bottom: 30%; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.8); border: 2px solid #ffaa00; border-radius: 8px;
+            padding: 15px 30px; color: #ffaa00; font-size: 18px; font-weight: bold;
+            opacity: 0; transition: opacity 0.3s; white-space: nowrap;
+        }
+        #interactionPrompt.visible { opacity: 1; }
+
+        /* 抢劫进度 */
+        #heistProgress {
+            position: fixed; bottom: 25%; left: 50%; transform: translateX(-50%);
+            width: 300px; background: rgba(0,0,0,0.8); border: 2px solid #ffaa00;
+            border-radius: 8px; padding: 15px; opacity: 0; transition: opacity 0.3s;
+        }
+        #heistProgress.visible { opacity: 1; }
+        #heistProgress h3 { color: #ffaa00; text-align: center; margin-bottom: 10px; font-size: 16px; }
+        .progress-bar { width: 100%; height: 20px; background: #333; border-radius: 10px; overflow: hidden; }
+        .progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg,#ffaa00,#ff6600); transition: width 0.1s; }
+
+        /* 消息 */
+        #messageLog { position: fixed; bottom: 110px; left: 50%; transform: translateX(-50%); text-align: center; }
+        .message {
+            background: rgba(0,0,0,0.7); color: #fff; padding: 10px 20px; border-radius: 5px;
+            margin: 5px 0; font-size: 16px; animation: messageFade 3s forwards;
+        }
+        .message.kill { border-left: 4px solid #ff3333; color: #ffcccc; }
+        .message.shop { border-left: 4px solid #00ff88; color: #ccffcc; }
+        @keyframes messageFade {
+            0% { opacity: 0; transform: translateY(20px); }
+            10% { opacity: 1; transform: translateY(0); }
+            80% { opacity: 1; transform: translateY(0); }
+            100% { opacity: 0; transform: translateY(-20px); }
+        }
+
+        /* 伤害红屏 */
+        #damageFlash {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: radial-gradient(circle, transparent 50%, rgba(255,0,0,0.6) 100%);
+            opacity: 0; pointer-events: none; z-index: 60; transition: opacity 0.3s;
+        }
+        #damageFlash.active { opacity: 1; transition: opacity 0.05s; }
+
+        /* ===== 标题界面 ===== */
+        #startScreen {
+            position: fixed; inset: 0; z-index: 1000; cursor: default;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            background: radial-gradient(ellipse at 50% 38%, #2a1840 0%, #0f1024 55%, #05060d 100%);
+            overflow: hidden;
+        }
+        /* 背景粒子画布 */
+        #titleParticles { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+        /* 扫描线遮罩 */
+        #startScreen::after {
+            content: ''; position: absolute; inset: 0; pointer-events: none;
+            background: repeating-linear-gradient(0deg, rgba(0,0,0,0.16) 0px, rgba(0,0,0,0.16) 1px, transparent 1px, transparent 3px);
+            opacity: 0.5;
+        }
+        /* 警戒条纹 */
+        .title-stripe {
+            position: absolute; left: 0; width: 100%; height: 16px;
+            background: repeating-linear-gradient(45deg, #ffb400 0, #ffb400 22px, #1a1a1a 22px, #1a1a1a 44px);
+            opacity: 0.55; z-index: 2;
+        }
+        .title-stripe.top { top: 0; }
+        .title-stripe.bottom { bottom: 0; }
+        /* 警灯扫光 */
+        .police-glow { position: absolute; top: 0; width: 45%; height: 100%; pointer-events: none; opacity: 0.25; }
+        .police-glow.red { left: 0; background: radial-gradient(ellipse at 0% 50%, #ff0033 0%, transparent 70%); animation: glowPulse 1.1s ease-in-out infinite; }
+        .police-glow.blue { right: 0; background: radial-gradient(ellipse at 100% 50%, #0066ff 0%, transparent 70%); animation: glowPulse 1.1s ease-in-out infinite 0.55s; }
+        @keyframes glowPulse { 0%,100% { opacity: 0.08; } 50% { opacity: 0.4; } }
+
+        .title-content { position: relative; z-index: 3; display: flex; flex-direction: column; align-items: center; text-align: center; }
+        .title-badge {
+            font-size: 13px; letter-spacing: 6px; color: #ffcc55; margin-bottom: 18px;
+            padding: 6px 20px; border: 1px solid rgba(255,180,0,0.4); border-radius: 20px;
+            background: rgba(255,180,0,0.06); animation: fadeSlide 1s ease-out 0.2s both;
+        }
+        .title-main { animation: fadeSlide 1s ease-out 0.35s both; }
+        .title-main .en {
+            font-family: Impact, 'Arial Black', sans-serif; font-size: clamp(76px, 15vw, 170px);
+            line-height: 0.9; letter-spacing: 10px; font-weight: 900;
+            background: linear-gradient(180deg, #fff3c4 0%, #ffc033 42%, #ff6a00 100%);
+            -webkit-background-clip: text; background-clip: text; color: transparent;
+            filter: drop-shadow(0 0 28px rgba(255,140,0,0.45));
+            animation: floatY 4s ease-in-out infinite;
+        }
+        .title-main .cn {
+            margin-top: 4px; font-size: clamp(22px, 4vw, 38px); font-weight: 700;
+            letter-spacing: 16px; color: #fff; text-shadow: 0 0 18px rgba(255,255,255,0.35);
+        }
+        .title-sub {
+            margin-top: 14px; font-size: 15px; letter-spacing: 8px; color: #8fa3c8;
+            animation: fadeSlide 1s ease-out 0.55s both;
+        }
+        .title-menu { display: flex; gap: 18px; margin-top: 40px; animation: fadeSlide 1s ease-out 0.7s both; }
+        .title-btn {
+            min-width: 180px; padding: 14px 26px; font-size: 18px; font-weight: bold;
+            letter-spacing: 2px; border-radius: 8px; cursor: pointer; transition: all 0.2s;
+            background: rgba(255,255,255,0.05); color: #ddd; border: 2px solid #556;
+        }
+        .title-btn:hover { border-color: #ffaa00; color: #ffaa00; transform: translateY(-3px); }
+        .title-btn.primary {
+            background: linear-gradient(135deg,#ffb400,#ff6a00); color: #fff; border-color: #ffaa00;
+            box-shadow: 0 8px 30px rgba(255,120,0,0.35);
+        }
+        .title-btn.primary:hover { box-shadow: 0 10px 40px rgba(255,140,0,0.6); color: #fff; }
+        /* 可展开的操作说明面板 */
+        .title-controls {
+            display: none; margin-top: 26px; max-width: 620px; text-align: left;
+            background: rgba(0,0,0,0.55); border: 1px solid rgba(255,170,0,0.35); border-radius: 10px;
+            padding: 20px 28px; animation: fadeSlide 0.3s ease-out both;
+        }
+        .title-controls.open { display: block; }
+        .title-controls h2 { color: #ffaa00; margin-bottom: 14px; text-align: center; font-size: 18px; letter-spacing: 3px; }
+        .title-controls .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 26px; }
+        .control-row { display: flex; justify-content: space-between; margin: 6px 0; color: #ddd; font-size: 14px; }
+        .key { background: #333; padding: 3px 10px; border-radius: 5px; border: 1px solid #555; font-family: monospace; color: #ffaa00; }
+        .title-footer {
+            position: absolute; bottom: 30px; z-index: 3; font-size: 12px; letter-spacing: 3px;
+            color: #66708a; animation: fadeSlide 1s ease-out 1s both;
+        }
+        @keyframes fadeSlide { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes floatY { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+        .game-btn {
+            background: linear-gradient(135deg,#ffaa00,#ff6600); border: none; padding: 15px 60px;
+            font-size: 24px; font-weight: bold; color: #fff; border-radius: 10px; cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s; text-transform: uppercase; letter-spacing: 3px;
+        }
+        .game-btn:hover { transform: scale(1.05); box-shadow: 0 0 30px rgba(255,170,0,0.5); }
+
+        /* 商店 */
+        #shopPanel {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.85); display: none; flex-direction: column;
+            justify-content: center; align-items: center; z-index: 900; cursor: default;
+        }
+        #shopPanel h1 { font-size: 44px; color: #00ff88; margin-bottom: 10px; text-shadow: 0 0 20px rgba(0,255,136,0.4); }
+        #shopMoney { font-size: 20px; color: #ffaa00; margin-bottom: 30px; }
+        .shop-grid { display: grid; grid-template-columns: repeat(3, 220px); gap: 20px; margin-bottom: 30px; }
+        .shop-item {
+            background: rgba(255,255,255,0.05); border: 2px solid #444; border-radius: 10px;
+            padding: 20px; text-align: center; transition: border-color 0.2s, transform 0.2s;
+        }
+        .shop-item:hover { border-color: #00ff88; transform: translateY(-5px); }
+        .shop-item .icon { font-size: 40px; margin-bottom: 10px; }
+        .shop-item .name { color: #fff; font-size: 18px; font-weight: bold; margin-bottom: 8px; }
+        .shop-item .desc { color: #aaa; font-size: 12px; margin-bottom: 12px; min-height: 32px; }
+        .shop-item .price { color: #00ff88; font-size: 20px; font-weight: bold; margin-bottom: 12px; }
+        .buy-btn {
+            background: #00aa66; border: none; color: #fff; padding: 8px 20px; border-radius: 5px;
+            cursor: pointer; font-weight: bold; width: 100%; transition: background 0.2s;
+        }
+        .buy-btn:hover { background: #00cc77; }
+        .buy-btn:disabled { background: #444; color: #888; cursor: not-allowed; }
+        .shop-item.maxed { border-color: #2a6a4a; opacity: 0.75; }
+        .shop-item.maxed .price { color: #888; }
+        #closeShopBtn { background: linear-gradient(135deg,#666,#444); padding: 12px 40px; font-size: 18px; }
+
+        /* 商店内提示（在商店面板内，高于遮罩） */
+        #shopToast {
+            position: fixed; top: 80px; left: 50%; transform: translateX(-50%);
+            background: rgba(0,255,136,0.15); border: 2px solid #00ff88; border-radius: 8px;
+            padding: 12px 28px; color: #00ff88; font-size: 18px; font-weight: bold;
+            opacity: 0; transition: opacity 0.25s; pointer-events: none; z-index: 950;
+        }
+        #shopToast.visible { opacity: 1; }
+        #shopToast.error { background: rgba(255,68,68,0.15); border-color: #ff4444; color: #ff6666; }
+
+        /* 点击继续提示（退出指针锁定时显示） */
+        #resumeHint {
+            position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
+            background: rgba(0,0,0,0.85); border: 2px solid #ffaa00; border-radius: 12px;
+            padding: 24px 45px; color: #ffaa00; font-size: 22px; font-weight: bold;
+            text-align: center; z-index: 120; display: none; cursor: pointer;
+        }
+        #resumeHint .sub { font-size: 14px; color: #aaa; margin-top: 8px; font-weight: normal; }
+
+        /* 游戏结束 */
+        #gameOver {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9); display: none; flex-direction: column;
+            justify-content: center; align-items: center; z-index: 1000; cursor: default;
+        }
+        #gameOver h1 { font-size: 48px; color: #ff4444; margin-bottom: 20px; }
+        #gameOver .final-stats {
+            background: rgba(255,255,255,0.1); border: 2px solid #ff4444; border-radius: 10px;
+            padding: 30px; margin: 20px 0; text-align: center;
+        }
+        #gameOver .final-stats p { color: #fff; font-size: 20px; margin: 10px 0; }
+        #restartBtn { background: linear-gradient(135deg,#ff4444,#cc0000); padding: 15px 50px; font-size: 20px; margin-top: 20px; }
+
+        /* 小地图 */
+        #minimap {
+            position: fixed; bottom: 20px; right: 20px; width: 190px; height: 190px;
+            background: rgba(0,0,0,0.8); border: 2px solid #444; border-radius: 50%; overflow: hidden;
+            z-index: 55;
+        }
+        #minimapCanvas { width: 100%; height: 100%; }
+
+        @keyframes wantedFlash {
+            0%,100% { box-shadow: inset 0 0 0 0 rgba(255,0,0,0); }
+            50% { box-shadow: inset 0 0 100px rgba(255,0,0,0.3); }
+        }
+        .wanted-flash { animation: wantedFlash 1s infinite; }
+
+        /* ==================== 任务系统 ==================== */
+        #missionHUD {
+            position: fixed; left: 20px; top: 100px; width: 215px; z-index: 60;
+            background: rgba(0,0,0,0.62); border: 2px solid rgba(255,170,0,0.55);
+            border-left: 4px solid #ffaa00; border-radius: 8px; padding: 10px 14px;
+            color: #fff; pointer-events: none; display: none;
+        }
+        #missionHUD.visible { display: block; }
+        #missionHUD .mh-label { font-size: 10px; letter-spacing: 2px; color: #ffaa00; }
+        #missionHUD .mh-name { font-size: 14px; font-weight: bold; margin: 4px 0 7px; }
+        #missionHUD .mh-bar { height: 6px; background: #333; border-radius: 3px; overflow: hidden; }
+        #missionHUD .mh-fill { height: 100%; width: 0%; background: linear-gradient(90deg,#ffaa00,#ff6600); transition: width 0.3s; }
+        #missionHUD .mh-prog { font-size: 11px; color: #aaa; margin-top: 5px; text-align: right; }
+        #missionPanel {
+            position: fixed; inset: 0; z-index: 950; display: none; flex-direction: column;
+            align-items: center; justify-content: center; background: rgba(8,8,16,0.94);
+            color: #fff; padding: 20px;
+        }
+        #missionPanel h1 { font-size: 38px; color: #ffaa00; text-shadow: 0 0 24px rgba(255,170,0,0.5); margin-bottom: 6px; }
+        #missionSummary { color: #aaa; font-size: 14px; margin-bottom: 18px; letter-spacing: 1px; }
+        #missionList {
+            width: min(760px, 94vw); max-height: 62vh; overflow-y: auto;
+            display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; padding: 4px;
+        }
+        .mission-card {
+            background: rgba(255,255,255,0.06); border: 1px solid #444; border-radius: 8px;
+            padding: 12px 14px; display: flex; gap: 12px; align-items: center;
+        }
+        .mission-card.done { border-color: #00cc77; background: rgba(0,180,100,0.12); }
+        .mission-card .mi { font-size: 26px; width: 34px; text-align: center; }
+        .mission-card .mb { flex: 1; min-width: 0; }
+        .mission-card .mn { font-size: 15px; font-weight: bold; }
+        .mission-card .md { font-size: 11px; color: #aaa; margin: 3px 0 6px; }
+        .mission-card .mbar { height: 5px; background: #333; border-radius: 3px; overflow: hidden; }
+        .mission-card .mfill { height: 100%; background: #ffaa00; }
+        .mission-card.done .mfill { background: #00cc77; }
+        .mission-card .mp { font-size: 11px; color: #ccc; margin-top: 4px; display: flex; justify-content: space-between; }
+        .mission-card .mr { color: #00ff88; font-weight: bold; }
+        #closeMissionBtn { margin-top: 18px; background: linear-gradient(135deg,#666,#444); padding: 10px 34px; font-size: 16px; }
+        .message.mission { border-left: 4px solid #ffaa00; color: #ffe0a0; background: rgba(60,40,0,0.85); }
+
+
+        /* 隐藏成就解锁提示 */
+        #achToast {
+            position: fixed; left: 50%; top: 92px; transform: translate(-50%,-30px);
+            display: flex; align-items: center; gap: 14px; padding: 14px 24px;
+            border-radius: 12px; background: linear-gradient(135deg, rgba(18,18,26,0.96), rgba(48,32,8,0.96));
+            border: 2px solid #ffcc33; box-shadow: 0 0 32px rgba(255,204,51,0.45);
+            color: #fff; z-index: 400; opacity: 0; pointer-events: none;
+            transition: opacity 0.35s ease, transform 0.35s ease;
+        }
+        #achToast.show { opacity: 1; transform: translate(-50%,0); }
+        #achToast .ach-badge { font-size: 40px; line-height: 1; filter: drop-shadow(0 0 8px rgba(255,204,51,0.85)); }
+        #achToast.show .ach-badge { animation: achPop 0.6s ease; }
+        #achToast .ach-label { font-size: 12px; letter-spacing: 3px; color: #ffcc33; }
+        #achToast .ach-name { font-size: 22px; font-weight: bold; margin: 2px 0; }
+        #achToast .ach-desc { font-size: 13px; color: #cccccc; }
+        @keyframes achPop { 0% { transform: scale(0.2) rotate(-25deg); } 60% { transform: scale(1.25) rotate(8deg); } 100% { transform: scale(1) rotate(0); } }
+
+        /* 成就面板 */
+        #achPanel {
+            position: fixed; inset: 0; z-index: 960; display: none; flex-direction: column;
+            align-items: center; justify-content: center; background: rgba(8,8,16,0.94);
+            color: #fff; padding: 20px;
+        }
+        #achPanel h1 { font-size: 38px; color: #ffcc33; text-shadow: 0 0 24px rgba(255,204,51,0.5); margin-bottom: 6px; }
+        #achSummary { color: #aaa; font-size: 14px; margin-bottom: 18px; letter-spacing: 1px; }
+        #achList {
+            width: min(760px, 94vw); max-height: 62vh; overflow-y: auto;
+            display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; padding: 4px;
+        }
+        .ach-card {
+            background: rgba(255,255,255,0.06); border: 1px solid #444; border-radius: 8px;
+            padding: 14px; display: flex; gap: 12px; align-items: center;
+        }
+        .ach-card.unlocked { border-color: #ffcc33; background: rgba(255,204,51,0.12); box-shadow: 0 0 14px rgba(255,204,51,0.18); }
+        .ach-card .ai { font-size: 30px; width: 40px; text-align: center; }
+        .ach-card.locked .ai { filter: grayscale(1) brightness(0.55); }
+        .ach-card .ab { flex: 1; min-width: 0; }
+        .ach-card .an { font-size: 15px; font-weight: bold; }
+        .ach-card .ad { font-size: 12px; color: #aaa; margin-top: 4px; }
+        .ach-card .ap { height: 5px; background: #333; border-radius: 3px; overflow: hidden; margin-top: 7px; }
+        .ach-card .apf { height: 100%; background: #ffcc33; }
+        .ach-card .as { font-size: 11px; margin-top: 6px; color: #888; }
+        .ach-card.unlocked .as { color: #ffcc33; }
+        #closeAchBtn { margin-top: 18px; background: linear-gradient(135deg,#666,#444); padding: 10px 34px; font-size: 16px; }
+        @media (max-width: 640px) { #achList { grid-template-columns: 1fr; } }
+    </style>
+</head>
+<body>
+    <!-- 标题界面 -->
+    <div id="startScreen">
+        <canvas id="titleParticles"></canvas>
+        <div class="police-glow red"></div>
+        <div class="police-glow blue"></div>
+        <div class="title-stripe top"></div>
+        <div class="title-stripe bottom"></div>
+
+        <div class="title-content">
+            <div class="title-badge">◆ WELCOME TO THE UNDERWORLD ◆</div>
+            <div class="title-main">
+                <div class="en">HEIST</div>
+                <div class="cn">掠夺模拟器</div>
+            </div>
+            <div class="title-sub">犯罪都市 · 第一人称开放世界 · 任务系统</div>
+
+            <div class="title-menu">
+                <button id="startBtn" class="title-btn primary">▶ 开始游戏</button>
+                <button id="helpBtn" class="title-btn">⌨ 操作说明</button>
+            </div>
+
+            <div class="title-controls" id="titleControls">
+                <h2>操 作 说 明</h2>
+                <div class="grid">
+                    <div class="control-row"><span>移动 / 驾驶</span><span><span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span></span></div>
+                    <div class="control-row"><span>视角 / 瞄准</span><span><span class="key">鼠标</span></span></div>
+                    <div class="control-row"><span>开枪 / 换弹</span><span><span class="key">左键</span> <span class="key">R</span></span></div>
+                    <div class="control-row"><span>抢劫 / 上下车</span><span><span class="key">E</span> <span class="key">F</span></span></div>
+                    <div class="control-row"><span>商店 / 任务</span><span><span class="key">B</span> <span class="key">Tab</span></span></div>
+                    <div class="control-row"><span>成就面板</span><span><span class="key">M</span></span></div>
+                    <div class="control-row"><span>奔跑 / 刹车 / 暂停</span><span><span class="key">Shift</span><span class="key">空格</span><span class="key">Esc</span></span></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="title-footer">HEIST SIMULATOR 3D · v2.0 端游版 · 抢劫 / 飙车 / 任务 / 逃亡</div>
+    </div>
+
+    <!-- 隐藏成就解锁提示 -->
+    <div id="achToast">
+        <div class="ach-badge" id="achIcon">🏆</div>
+        <div class="ach-text">
+            <div class="ach-label">隐藏成就解锁</div>
+            <div class="ach-name" id="achName"></div>
+            <div class="ach-desc" id="achDesc"></div>
+        </div>
+    </div>
+
+    <!-- 成就面板 -->
+    <div id="achPanel">
+        <h1>🏆 成就</h1>
+        <div id="achSummary">已解锁 0 / 0</div>
+        <div id="achList"></div>
+        <button id="closeAchBtn" class="game-btn">关闭成就面板 (M)</button>
+    </div>
+
+    <!-- 商店 -->
+    <div id="shopPanel">
+        <h1>🛒 黑市商店</h1>
+        <div id="shopMoney">当前资金：$0</div>
+        <div class="shop-grid" id="shopGrid"></div>
+        <button id="closeShopBtn" class="game-btn">关闭商店 (B)</button>
+        <div id="shopToast"></div>
+    </div>
+
+    <!-- 游戏结束 -->
+    <div id="gameOver">
+        <h1>被捕 / 死亡</h1>
+        <div class="final-stats">
+            <p>掠夺总金额: <span style="color:#00ff88;">$<span id="finalMoney">0</span></span></p>
+            <p>成功抢劫: <span id="finalHeists">0</span> 次</p>
+            <p>击杀人数: <span id="finalKills">0</span> 人</p>
+            <p>最高通缉: <span id="finalWanted">0</span> 星</p>
+            <p>完成任务: <span id="finalMissions">0</span> 个</p>
+            <p>成就: <span id="finalAch">0</span> / <span id="finalAchTotal">0</span> 个</p>
+        </div>
+        <button id="restartBtn" class="game-btn">重新开始</button>
+    </div>
+
+    <!-- 游戏UI -->
+    <div id="ui">
+        <div id="topBar">
+            <div class="stat-box"><h3>现金</h3><div class="stat-value" id="moneyValue">$0</div></div>
+            <div class="stat-box">
+                <h3>通缉等级</h3>
+                <div id="wantedStars">
+                    <span class="star">★</span><span class="star">★</span><span class="star">★</span><span class="star">★</span><span class="star">★</span>
+                </div>
+            </div>
+            <div class="stat-box"><h3>生命值</h3><div class="stat-value" id="healthValue">100%</div></div>
+        </div>
+        <div id="interactionPrompt">按 E 互动</div>
+        <div id="heistProgress">
+            <h3>正在抢劫...</h3>
+            <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+        </div>
+        <div id="weaponUI">
+            <div id="weaponName">🔫 手枪</div>
+            <div id="ammoCount">30 / 90</div>
+        </div>
+        <div id="vehicleUI">
+            <h3>载具速度</h3>
+            <div id="vehicleSpeed">0 km/h</div>
+        </div>
+        <div id="messageLog"></div>
+    </div>
+
+    <div id="crosshair"></div>
+    <div id="damageFlash"></div>
+    <div id="minimap"><canvas id="minimapCanvas"></canvas></div>
+    <div id="resumeHint">已暂停<div class="sub">点击此处 或 按任意键继续游戏</div></div>
+
+    <!-- 任务面板 / HUD -->
+    <div id="missionPanel">
+        <h1>📋 任务清单</h1>
+        <div id="missionSummary">已完成 0 / 0</div>
+        <div id="missionList"></div>
+        <button id="closeMissionBtn" class="game-btn">关闭任务面板 (Tab)</button>
+    </div>
+    <div id="missionHUD">
+        <div class="mh-label">当前任务</div>
+        <div class="mh-name"></div>
+        <div class="mh-bar"><div class="mh-fill"></div></div>
+        <div class="mh-prog"></div>
+    </div>
+
+    <script>
+        // ==================== 游戏状态 ====================
+        const GameState = { MENU:'menu', PLAYING:'playing', HEISTING:'heisting', SHOP:'shop', MISSIONS:'missions', ACHIEVEMENTS:'achievements', GAMEOVER:'gameover' };
+        let currentState = GameState.MENU;
+
+        let money = 500;           // 初始资金（可以买点东西）
+        let wantedLevel = 0;
+        let health = 100;
+        let armor = 0;
+        let heistsCompleted = 0;
+        let killCount = 0;
+        let isHeisting = false;
+        let heistProgress = 0;
+        let currentTarget = null;
+
+        // 武器状态
+        const weapon = {
+            ammo: 30, reserve: 90, magSize: 30,
+            fireRate: 260, lastFire: 0, recoil: 0
+        };
+
+        // ==================== Three.js 初始化 ====================
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB);
+        scene.fog = new THREE.Fog(0x87CEEB, 80, 250);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+        scene.add(camera); // 让相机的子对象（枪模型）能渲染
+        const renderer = new THREE.WebGLRenderer({ antialias:true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // ==================== 灯光 ====================
+        scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+        const sunLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        sunLight.position.set(100,150,80);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        sunLight.shadow.camera.left = -150; sunLight.shadow.camera.right = 150;
+        sunLight.shadow.camera.top = 150; sunLight.shadow.camera.bottom = -150;
+        scene.add(sunLight);
+
+        // ==================== 视角控制 ====================
+        camera.rotation.order = 'YXZ';
+        let yaw = 0, pitch = 0;
+
+        // ==================== 玩家 ====================
+        const player = {
+            position: new THREE.Vector3(0, 2, 0),
+            height: 2, speed: 0.2, runSpeed: 0.4,
+            canMove: true, inVehicle: false, currentVehicle: null
+        };
+        camera.position.copy(player.position);
+
+        const keys = { w:false, a:false, s:false, d:false, shift:false, f:false, b:false, r:false, ' ':false };
+        let isPointerLocked = false;
+        const raycaster = new THREE.Raycaster();
+
+        // ==================== 世界数据 ====================
+        const buildings = [];
+        const heistTargets = [];
+        // 抢劫后冷却 60 秒（隐藏成就「全城歇业」需在一轮内连抢全部 8 个目标，窗口很紧，建议开跑车）
+        const HEIST_COOLDOWN_MS = 60000;
+        const vehicles = [];
+        const police = [];
+        let nextPoliceSpawnAt = 0; // 下一辆警车最早可生成的时间戳（防止连环刷车）
+        // 同时在场警车数量上限：1★=1辆，2~3★=2辆，4★以上=3辆
+        function policeCap() { return wantedLevel <= 0 ? 0 : Math.min(3, 1 + Math.floor(wantedLevel / 2)); }
+        // 警车撞击玩家：50 伤害 → 满血两下毙命；全局 0.9 秒冷却，多辆车不会瞬间叠死
+        const POLICE_DMG_FOOT = 50, POLICE_DMG_VEHICLE = 50;
+        let lastPlayerHitAt = 0; // 上一次警车命中玩家的时间（全局共享）
+        const npcs = [];
+        const effects = []; // 枪口闪光等临时特效
+
+        // ==================== 第一人称枪模型 ====================
+        const gunGroup = new THREE.Group();
+        (function buildGun(){
+            const metal = new THREE.MeshLambertMaterial({ color:0x222222 });
+            const grip = new THREE.MeshLambertMaterial({ color:0x4a3728 });
+            const slide = new THREE.Mesh(new THREE.BoxGeometry(0.12,0.14,0.45), metal);
+            slide.position.set(0,0,0);
+            gunGroup.add(slide);
+            const handle = new THREE.Mesh(new THREE.BoxGeometry(0.12,0.28,0.14), grip);
+            handle.position.set(0,-0.2,0.14);
+            handle.rotation.x = -0.2;
+            gunGroup.add(handle);
+            const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.035,0.035,0.1,8), metal);
+            barrel.rotation.x = Math.PI/2;
+            barrel.position.set(0,0.02,-0.27);
+            gunGroup.add(barrel);
+            // 枪口闪光
+            const flash = new THREE.Mesh(
+                new THREE.SphereGeometry(0.12,8,8),
+                new THREE.MeshBasicMaterial({ color:0xffcc00, transparent:true, opacity:0 })
+            );
+            flash.position.set(0,0.02,-0.33);
+            flash.name = 'flash';
+            gunGroup.add(flash);
+        })();
+        gunGroup.position.set(0.32,-0.32,-0.6);
+        gunGroup.rotation.y = -0.05;
+        camera.add(gunGroup);
+
+        // ==================== 输入处理（PC 端游） ====================
+        function isInGame() { return currentState===GameState.PLAYING || currentState===GameState.HEISTING; }
+        function inGame() { return isInGame(); }
+        function hint(pc) { return pc; }
+        function requestLock() {
+            const p = renderer.domElement.requestPointerLock();
+            if (p && typeof p.catch === 'function') p.catch(()=>{});
+        }
+        function releaseLock() {
+            if (document.pointerLockElement) document.exitPointerLock();
+        }
+        document.addEventListener('keydown', (e) => {
+            const key = e.key.toLowerCase();
+            if (key === 'tab') e.preventDefault();
+            // 暂停中（失去指针锁）：按任意键恢复游戏
+            if (isInGame() && !isPointerLocked && key !== 'escape') { requestLock(); return; }
+            if (keys.hasOwnProperty(key)) keys[key] = true;
+            if (key === 'b') {
+                if (currentState === GameState.PLAYING) openShop();
+                else if (currentState === GameState.SHOP) closeShop();
+            }
+            if (key === 'tab') {
+                if (currentState === GameState.MISSIONS) closeMissions();
+                else if (currentState === GameState.PLAYING) openMissions();
+            }
+            if (key === 'm') {
+                if (currentState === GameState.ACHIEVEMENTS) closeAchievements();
+                else if (currentState === GameState.PLAYING) openAchievements();
+            }
+            if (key === 'e' && currentState === GameState.PLAYING && !player.inVehicle) tryInteract();
+            if (key === 'f' && currentState === GameState.PLAYING) tryEnterExitVehicle();
+            if (key === 'r' && isInGame()) reload();
+            if (key === 'escape') {
+                if (currentState === GameState.SHOP) closeShop();
+                else if (currentState === GameState.MISSIONS) closeMissions();
+                else if (currentState === GameState.ACHIEVEMENTS) closeAchievements();
+                else if (isPointerLocked) releaseLock();
+            }
+        });
+        document.addEventListener('keyup', (e) => {
+            const key = e.key.toLowerCase();
+            if (keys.hasOwnProperty(key)) keys[key] = false;
+        });
+        document.addEventListener('mousemove', (e) => {
+            if (isPointerLocked && isInGame()) {
+                yaw -= e.movementX * 0.002;
+                pitch -= e.movementY * 0.002;
+                pitch = Math.max(-Math.PI/2+0.1, Math.min(Math.PI/2-0.1, pitch));
+            }
+        });
+        // 鼠标左键：锁定视角 or 开枪
+        document.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return;
+            if (isInGame()) {
+                if (!isPointerLocked) requestLock();
+                else if (!player.inVehicle && !isHeisting) shoot();
+            }
+        });
+        renderer.domElement.addEventListener('click', () => {
+            if (currentState===GameState.PLAYING && !isPointerLocked) requestLock();
+        });
+        document.addEventListener('pointerlockchange', () => {
+            isPointerLocked = document.pointerLockElement === renderer.domElement;
+            document.getElementById('resumeHint').style.display = (!isPointerLocked && isInGame()) ? 'block' : 'none';
+        });
+        document.getElementById('resumeHint').addEventListener('click', () => {
+            if (isInGame()) requestLock();
+        });
+
+        // ==================== 射击系统 ====================
+        function shoot() {
+            const now = Date.now();
+            if (now - weapon.lastFire < weapon.fireRate) return;
+            if (weapon.ammo <= 0) {
+                if (weapon.reserve > 0) showMessage(hint('弹匣空了！按 R 换弹','弹匣空了！点 ♻️ 换弹'));
+                else showMessage(hint('弹药耗尽！按 B 去商店购买','弹药耗尽！点 🛒 去商店购买'));
+                return;
+            }
+            weapon.lastFire = now;
+            weapon.ammo--;
+            weapon.recoil = 1;
+            updateWeaponUI();
+
+            // 准星射击动画
+            const crosshair = document.getElementById('crosshair');
+            crosshair.classList.add('shoot');
+            setTimeout(() => crosshair.classList.remove('shoot'), 80);
+
+            // 枪口闪光
+            const flash = gunGroup.getObjectByName('flash');
+            flash.material.opacity = 1;
+            setTimeout(() => flash.material.opacity = 0, 60);
+
+            // 射线检测
+            raycaster.setFromCamera(new THREE.Vector2(0,0), camera);
+            const targets = [];
+            npcs.forEach(n => { if (!n.dead) targets.push(n.mesh); });
+            police.forEach(p => targets.push(p.mesh));
+            const intersects = raycaster.intersectObjects(targets, true);
+
+            if (intersects.length > 0 && intersects[0].distance < 120) {
+                let obj = intersects[0].object;
+                // 向上查找所属实体
+                while (obj && !obj.userData.entity) obj = obj.parent;
+                if (obj && obj.userData.entity) {
+                    const entity = obj.userData.entity;
+                    crosshair.classList.add('hit');
+                    setTimeout(() => crosshair.classList.remove('hit'), 120);
+                    if (entity.kind === 'npc') killNPC(entity.ref, 'gun');
+                    else if (entity.kind === 'police') damagePolice(entity.ref, 40, 'gun');
+                }
+            }
+        }
+
+        // 换弹：从备弹补充弹匣
+        function reload() {
+            if (weapon.ammo >= weapon.magSize) { showMessage('弹匣已满'); return; }
+            if (weapon.reserve <= 0) { showMessage(hint('没有备弹了！按 B 去商店购买','没有备弹了！点 🛒 去商店购买')); return; }
+            const need = weapon.magSize - weapon.ammo;
+            const load = Math.min(need, weapon.reserve);
+            weapon.ammo += load;
+            weapon.reserve -= load;
+            updateWeaponUI();
+            showMessage(`换弹完成 +${load}`);
+        }
+
+        // ==================== 击杀机制 ====================
+        function killNPC(npc, method) {
+            if (npc.dead) return;
+            npc.dead = true;
+            npc.state = 'dead';
+            npc.mesh.rotation.x = -Math.PI/2;
+            npc.mesh.position.y = 0.5;
+            npc.mesh.traverse(c => {
+                if (c.isMesh && c.material && c.material.color) {
+                    c.material = c.material.clone();
+                    c.material.color.multiplyScalar(0.5);
+                }
+            });
+            killCount++;
+            if (method === 'vehicle') vehicleKills++; else gunKills++;
+            increaseWanted(method === 'vehicle' ? 2 : 1);
+            showMessage(method === 'vehicle' ? '🚗 撞死了一名平民！通缉升级' : '🔫 击杀了一名平民！通缉升级', 'kill');
+        }
+
+        function updatePoliceBar(cop) {
+            const r=Math.max(0,cop.hp/cop.maxHp);
+            const ctx=cop.barCanvas.getContext('2d');
+            ctx.clearRect(0,0,128,16);
+            ctx.fillStyle='rgba(0,0,0,0.8)'; ctx.fillRect(0,0,128,16);
+            ctx.fillStyle=r>0.55?'#33dd66':(r>0.25?'#ffcc00':'#ff3333');
+            const w=Math.round(124*r);
+            if (w>0) ctx.fillRect(2,2,w,12);
+            cop.barTex.needsUpdate=true;
+        }
+
+        // 警车血厚：中弹 40 伤害，撞击按车速 25~60 伤害，不会一撞就爆
+        function damagePolice(cop, dmg, cause) {
+            if (police.indexOf(cop)===-1) return;
+            cop.hp-=dmg;
+            updatePoliceBar(cop);
+            if (cop.hp<=0) { killPolice(cop, cause); return; }
+            cop.path=[]; cop.repathAt=0;
+            if (cause==='gun') showMessage(`🔫 击中警车（剩余血量 ${Math.max(0,Math.round(cop.hp))}/${cop.maxHp}）`, 'kill');
+        }
+
+        // 击毁警车：其余警车全部被叫撤退，通缉 -1★，短时间内不再派车
+        function killPolice(cop, cause) {
+            const idx = police.indexOf(cop);
+            if (idx === -1) return;
+            scene.remove(cop.mesh);
+            police.splice(idx, 1);
+            killCount++;
+            missionEvent('copcar');
+            const wantedBefore=wantedLevel;
+            wantedLevel = Math.max(0, wantedLevel - 1);
+            updateUI();
+            const now = Date.now();
+            nextPoliceSpawnAt = now + 12000 + wantedLevel*1500; // 撤退期间警局不会再派车
+            if (wantedLevel === 0) {
+                escapedFrom=Math.max(escapedFrom,wantedBefore);
+                police.forEach(p=>scene.remove(p.mesh)); police.length=0;
+                document.body.classList.remove('wanted-flash');
+                npcs.forEach(n=>{ if(n.state==='flee') n.state='walk'; });
+                showMessage(cause==='ram'?'💥 撞毁警车！警方撤退，通缉解除！':'💥 击毁警车！警方撤退，通缉解除！', 'kill');
+            } else {
+                police.forEach(p=>{ p.retreating=true; p.retreatAt=now+9000; p.path=[]; p.repathAt=now+99999; });
+                showMessage(cause==='ram'?'💥 撞毁警车！其余警车被叫撤退（通缉 -1★）':'💥 击毁警车！其余警车被叫撤退（通缉 -1★）', 'kill');
+            }
+        }
+
+        function increaseWanted(amount) {
+            const before = wantedLevel;
+            wantedLevel = Math.min(wantedLevel + amount, 5);
+            if (wantedLevel>=5) missionEvent('wanted5');
+            updateUI();
+            document.body.classList.add('wanted-flash');
+            // 新的追捕立刻派出第一辆车；之后受 数量上限 + 7~12秒 间隔 限制，不再连环刷车
+            if (before === 0 && wantedLevel > 0) nextPoliceSpawnAt = 0;
+            spawnPolice();
+            // 附近NPC逃跑
+            npcs.forEach(n => {
+                if (!n.dead && n.mesh.position.distanceTo(player.position) < 30) n.state = 'flee';
+            });
+        }
+
+        // ==================== 地面与建筑 ====================
+        function createGround() {
+            const ground = new THREE.Mesh(
+                new THREE.PlaneGeometry(400,400),
+                new THREE.MeshLambertMaterial({ color:0x333333 })
+            );
+            ground.rotation.x = -Math.PI/2;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            for (let x=-180; x<=180; x+=40) {
+                for (let z=-195; z<195; z+=6) {
+                    const line = new THREE.Mesh(new THREE.BoxGeometry(0.3,0.05,3), new THREE.MeshLambertMaterial({color:0xffffff}));
+                    line.position.set(x,0.03,z); scene.add(line);
+                }
+            }
+            for (let z=-180; z<=180; z+=40) {
+                for (let x=-195; x<195; x+=6) {
+                    const line = new THREE.Mesh(new THREE.BoxGeometry(3,0.05,0.3), new THREE.MeshLambertMaterial({color:0xffffff}));
+                    line.position.set(x,0.03,z); scene.add(line);
+                }
+            }
+            for (let x=-180; x<=180; x+=40) {
+                const sw = new THREE.Mesh(new THREE.BoxGeometry(5,0.3,400), new THREE.MeshLambertMaterial({color:0x999999}));
+                sw.position.set(x,0.15,0); sw.receiveShadow = true; scene.add(sw);
+            }
+            for (let z=-180; z<=180; z+=40) {
+                const sw = new THREE.Mesh(new THREE.BoxGeometry(400,0.3,5), new THREE.MeshLambertMaterial({color:0x999999}));
+                sw.position.set(0,0.15,z); sw.receiveShadow = true; scene.add(sw);
+            }
+        }
+
+        function createBuilding(x,z,w,d,h,color,type='normal') {
+            const building = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), new THREE.MeshLambertMaterial({color}));
+            building.position.set(x,h/2,z);
+            building.castShadow = true; building.receiveShadow = true;
+            scene.add(building);
+
+            const roof = new THREE.Mesh(new THREE.BoxGeometry(w+1,0.5,d+1), new THREE.MeshLambertMaterial({color:0x222222}));
+            roof.position.set(x,h+0.25,z); scene.add(roof);
+
+            const door = new THREE.Mesh(new THREE.BoxGeometry(2.5,3.5,0.3), new THREE.MeshLambertMaterial({color:0x4a3728}));
+            door.position.set(x,1.75,z+d/2+0.15); scene.add(door);
+
+            const wc = type==='bank'?0x88ccff:(type==='jewelry'?0xffdd88:0xccddff);
+            for (let wy=4; wy<h-2; wy+=5) {
+                for (let wx=-w/2+3; wx<w/2; wx+=5) {
+                    const win = new THREE.Mesh(new THREE.BoxGeometry(2,2,0.2), new THREE.MeshLambertMaterial({color:wc,emissive:wc,emissiveIntensity:0.3}));
+                    win.position.set(x+wx,wy,z+d/2+0.1); scene.add(win);
+                }
+            }
+            buildings.push({ mesh:building, position:new THREE.Vector3(x,0,z), size:new THREE.Vector3(w,h,d), type });
+            return building;
+        }
+
+        function createBank(x,z) {
+            const bank = createBuilding(x,z,20,15,12,0x8B4513,'bank');
+            const sign = new THREE.Mesh(new THREE.BoxGeometry(8,2,0.5), new THREE.MeshLambertMaterial({color:0xFFD700}));
+            sign.position.set(x,14,z+7.75); scene.add(sign);
+            for (let px=-7; px<=7; px+=7) {
+                const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.8,0.8,12), new THREE.MeshLambertMaterial({color:0xDDDDDD}));
+                pillar.position.set(x+px,6,z+7.5); pillar.castShadow=true; scene.add(pillar);
+            }
+            heistTargets.push({ position:new THREE.Vector3(x,0,z), type:'bank', name:'城市银行', reward:5000+Math.floor(Math.random()*5000), heistTime:5000, cooldownUntil:0, radius:15 });
+        }
+
+        function createJewelryStore(x,z) {
+            const store = createBuilding(x,z,12,10,8,0x4B0082,'jewelry');
+            const sign = new THREE.Mesh(new THREE.BoxGeometry(6,1.5,0.5), new THREE.MeshLambertMaterial({color:0xFF1493}));
+            sign.position.set(x,10,z+5.25); scene.add(sign);
+            const display = new THREE.Mesh(new THREE.BoxGeometry(10,3,0.3), new THREE.MeshLambertMaterial({color:0x88ffff,transparent:true,opacity:0.6,emissive:0x88ffff,emissiveIntensity:0.5}));
+            display.position.set(x,2,z+5.15); scene.add(display);
+            heistTargets.push({ position:new THREE.Vector3(x,0,z), type:'jewelry', name:'璀璨珠宝', reward:8000+Math.floor(Math.random()*7000), heistTime:4000, cooldownUntil:0, radius:12 });
+        }
+
+        function createConvenienceStore(x,z) {
+            const store = createBuilding(x,z,10,8,6,0x228B22,'store');
+            const sign = new THREE.Mesh(new THREE.BoxGeometry(5,1,0.3), new THREE.MeshLambertMaterial({color:0xFF6347}));
+            sign.position.set(x,7.5,z+4.15); scene.add(sign);
+            heistTargets.push({ position:new THREE.Vector3(x,0,z), type:'store', name:'便利商店', reward:500+Math.floor(Math.random()*1000), heistTime:2000, cooldownUntil:0, radius:10 });
+        }
+
+        function createGasStation(x,z) {
+            const roof = new THREE.Mesh(new THREE.BoxGeometry(16,0.5,12), new THREE.MeshLambertMaterial({color:0xFF4444}));
+            roof.position.set(x,6,z); roof.castShadow=true; scene.add(roof);
+            for (let px=-6; px<=6; px+=12) for (let pz=-4; pz<=4; pz+=8) {
+                const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.3,0.3,6), new THREE.MeshLambertMaterial({color:0x888888}));
+                pole.position.set(x+px,3,z+pz); scene.add(pole);
+            }
+            for (let px=-4; px<=4; px+=8) {
+                const pump = new THREE.Mesh(new THREE.BoxGeometry(2,3,1.5), new THREE.MeshLambertMaterial({color:0x333333}));
+                pump.position.set(x+px,1.5,z+2); scene.add(pump);
+            }
+            const shop = new THREE.Mesh(new THREE.BoxGeometry(8,5,6), new THREE.MeshLambertMaterial({color:0xEEEEEE}));
+            shop.position.set(x,2.5,z-8); shop.castShadow=true; scene.add(shop);
+            heistTargets.push({ position:new THREE.Vector3(x,0,z-8), type:'gasstation', name:'加油站', reward:1000+Math.floor(Math.random()*1500), heistTime:3000, cooldownUntil:0, radius:12 });
+        }
+
+        function createTree(x,z) {
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3,0.5,3), new THREE.MeshLambertMaterial({color:0x8B4513}));
+            trunk.position.set(x,1.5,z); trunk.castShadow=true; scene.add(trunk);
+            const leaves = new THREE.Mesh(new THREE.SphereGeometry(2,8,6), new THREE.MeshLambertMaterial({color:0x228B22}));
+            leaves.position.set(x,4,z); leaves.castShadow=true; scene.add(leaves);
+        }
+
+        // ==================== NPC 系统 ====================
+        function createNPC(x,z) {
+            const group = new THREE.Group();
+            const shirtColors = [0xFF6B6B,0x4ECDC4,0x45B7D1,0x96CEB4,0xFFEE7A,0xDDA0DD,0x98D8C8,0xF7A582];
+            const shirtColor = shirtColors[Math.floor(Math.random()*shirtColors.length)];
+            const skinColors = [0xFFDBAC,0xF1C27D,0xE0AC69,0xC68642,0x8D5524];
+            const skinColor = skinColors[Math.floor(Math.random()*skinColors.length)];
+            const pantColor = 0x2C3E50;
+
+            const shirtMat = new THREE.MeshLambertMaterial({color:shirtColor});
+            const skinMat = new THREE.MeshLambertMaterial({color:skinColor});
+            const pantMat = new THREE.MeshLambertMaterial({color:pantColor});
+
+            // 身体
+            const body = new THREE.Mesh(new THREE.BoxGeometry(0.7,1.1,0.4), shirtMat);
+            body.position.y = 1.5; body.castShadow=true; group.add(body);
+            // 头
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.32,10,8), skinMat);
+            head.position.y = 2.35; head.castShadow=true; group.add(head);
+            // 腿
+            const legL = new THREE.Mesh(new THREE.BoxGeometry(0.25,0.95,0.3), pantMat);
+            legL.position.set(-0.2,0.5,0); legL.castShadow=true; group.add(legL);
+            const legR = new THREE.Mesh(new THREE.BoxGeometry(0.25,0.95,0.3), pantMat);
+            legR.position.set(0.2,0.5,0); legR.castShadow=true; group.add(legR);
+            // 手臂
+            const armL = new THREE.Mesh(new THREE.BoxGeometry(0.2,0.9,0.25), shirtMat);
+            armL.position.set(-0.5,1.5,0); armL.castShadow=true; group.add(armL);
+            const armR = new THREE.Mesh(new THREE.BoxGeometry(0.2,0.9,0.25), shirtMat);
+            armR.position.set(0.5,1.5,0); armR.castShadow=true; group.add(armR);
+
+            group.position.set(x,0,z);
+            scene.add(group);
+
+            const npc = {
+                mesh: group, position: new THREE.Vector3(x,0,z),
+                rotation: Math.random()*Math.PI*2,
+                speed: 0.02 + Math.random()*0.02,
+                state: 'walk', // walk / flee / dead
+                dirTimer: 0,
+                walkPhase: Math.random()*Math.PI*2,
+                legL, legR, dead:false
+            };
+            group.userData.entity = { kind:'npc', ref:npc };
+            npcs.push(npc);
+            return npc;
+        }
+
+        function generateNPCs() {
+            // 在街道附近生成NPC
+            for (let i=0; i<40; i++) {
+                const gx = (Math.floor(Math.random()*9)-4)*40 + (Math.random()*10-5);
+                const gz = (Math.floor(Math.random()*9)-4)*40 + (Math.random()*10-5);
+                if (Math.abs(gx)<8 && Math.abs(gz)<8) continue; // 避开出生点
+                // 检查是否在建筑内
+                let inside = false;
+                buildings.forEach(b => {
+                    if (Math.abs(gx-b.position.x) < b.size.x/2+1 && Math.abs(gz-b.position.z) < b.size.z/2+1) inside = true;
+                });
+                if (!inside) createNPC(gx,gz);
+            }
+        }
+
+        function updateNPCs() {
+            npcs.forEach(npc => {
+                if (npc.dead) return;
+
+                // 逃跑状态：远离玩家
+                if (npc.state === 'flee') {
+                    const dx = npc.position.x - player.position.x;
+                    const dz = npc.position.z - player.position.z;
+                    npc.rotation = Math.atan2(dx,dz);
+                    npc.speed = 0.075;
+                } else {
+                    npc.speed = 0.02 + (npc.baseSpeed || 0.02);
+                    // 定期改变方向
+                    npc.dirTimer -= 1;
+                    if (npc.dirTimer <= 0) {
+                        npc.rotation += (Math.random()-0.5)*Math.PI;
+                        npc.dirTimer = 60 + Math.random()*120;
+                        npc.baseSpeed = 0.01 + Math.random()*0.02;
+                    }
+                    // 检测建筑，转向
+                    const ahead = new THREE.Vector3(Math.sin(npc.rotation),0,Math.cos(npc.rotation)).multiplyScalar(3).add(npc.position);
+                    buildings.forEach(b => {
+                        if (Math.abs(ahead.x-b.position.x)<b.size.x/2+1 && Math.abs(ahead.z-b.position.z)<b.size.z/2+1) {
+                            npc.rotation += Math.PI/2;
+                        }
+                    });
+                }
+
+                // 移动
+                const dir = new THREE.Vector3(Math.sin(npc.rotation),0,Math.cos(npc.rotation));
+                const newPos = npc.position.clone().add(dir.multiplyScalar(npc.speed));
+
+                // 建筑碰撞
+                let blocked = false;
+                buildings.forEach(b => {
+                    if (Math.abs(newPos.x-b.position.x)<b.size.x/2+0.8 && Math.abs(newPos.z-b.position.z)<b.size.z/2+0.8) blocked = true;
+                });
+                if (!blocked && Math.abs(newPos.x)<190 && Math.abs(newPos.z)<190) npc.position.copy(newPos);
+
+                npc.mesh.position.copy(npc.position);
+                npc.mesh.rotation.y = npc.rotation;
+
+                // 行走动画（腿摆动）
+                npc.walkPhase += npc.speed*8;
+                const swing = Math.sin(npc.walkPhase)*0.5;
+                npc.legL.rotation.x = swing;
+                npc.legR.rotation.x = -swing;
+
+                // 逃跑时恢复（距离足够远）
+                if (npc.state === 'flee' && npc.position.distanceTo(player.position) > 60 && wantedLevel === 0) {
+                    npc.state = 'walk';
+                }
+            });
+        }
+
+        // ==================== 载具系统 ====================
+        function createVehicle(x,z,rot,color,type='sedan') {
+            const g = new THREE.Group();
+            const bodyMat = new THREE.MeshLambertMaterial({color});
+            const body = new THREE.Mesh(new THREE.BoxGeometry(4.5,1.5,2.2), bodyMat);
+            body.position.y=1; body.castShadow=true; g.add(body);
+            const roof = new THREE.Mesh(new THREE.BoxGeometry(2.5,0.8,2), bodyMat);
+            roof.position.set(-0.3,2.1,0); roof.castShadow=true; g.add(roof);
+            const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.1,0.6,1.8), new THREE.MeshLambertMaterial({color:0x88ccff,transparent:true,opacity:0.6}));
+            windshield.position.set(0.95,2.1,0); g.add(windshield);
+            const wg = new THREE.CylinderGeometry(0.5,0.5,0.3,12), wm = new THREE.MeshLambertMaterial({color:0x111111});
+            [[-1.5,0.5,1.1],[-1.5,0.5,-1.1],[1.5,0.5,1.1],[1.5,0.5,-1.1]].forEach(p=>{
+                const w = new THREE.Mesh(wg,wm); w.rotation.z=Math.PI/2; w.position.set(...p); g.add(w);
+            });
+            const hl = new THREE.Mesh(new THREE.BoxGeometry(0.2,0.3,0.6), new THREE.MeshLambertMaterial({color:0xffffcc,emissive:0xffffcc,emissiveIntensity:0.5}));
+            hl.position.set(2.3,1,0.7); g.add(hl);
+            const hl2 = hl.clone(); hl2.position.set(2.3,1,-0.7); g.add(hl2);
+            const tl = new THREE.Mesh(new THREE.BoxGeometry(0.2,0.3,0.6), new THREE.MeshLambertMaterial({color:0xff0000,emissive:0xff0000,emissiveIntensity:0.3}));
+            tl.position.set(-2.3,1,0.7); g.add(tl);
+            const tl2 = tl.clone(); tl2.position.set(-2.3,1,-0.7); g.add(tl2);
+
+            g.position.set(x,0,z); g.rotation.y=rot; scene.add(g);
+
+            // ===== 车速已调低 =====
+            const maxSpeed = type==='sports' ? 0.55 : 0.38;
+            const acceleration = type==='sports' ? 0.012 : 0.008;
+            const vehicle = {
+                mesh:g, position:new THREE.Vector3(x,0,z), rotation:rot,
+                speed:0, maxSpeed, acceleration, deceleration:0.008, turnSpeed:0.035,
+                occupied:false, type, color
+            };
+            vehicles.push(vehicle);
+            return vehicle;
+        }
+
+        function tryEnterExitVehicle() {
+            if (player.inVehicle) { exitVehicle(); return; }
+            let near=null, nd=Infinity;
+            vehicles.forEach(v=>{
+                if (v.occupied) return;
+                const d = player.position.distanceTo(v.position);
+                if (d<8 && d<nd) { nd=d; near=v; }
+            });
+            if (near) enterVehicle(near);
+        }
+        function enterVehicle(v) {
+            player.inVehicle=true; player.currentVehicle=v; v.occupied=true;
+            document.getElementById('vehicleUI').classList.add('visible');
+            showMessage(hint('已进入载具：W/S油门 A/D转向 空格刹车 F下车','已进入载具：摇杆加速/转向 🛑刹车 点🚗下车'));
+        }
+        function exitVehicle() {
+            if (!player.currentVehicle) return;
+            const v = player.currentVehicle;
+            v.occupied=false;
+            const off = new THREE.Vector3(3,0,0).applyAxisAngle(new THREE.Vector3(0,1,0),v.rotation);
+            player.position.copy(v.position).add(off); player.position.y=2;
+            player.inVehicle=false; player.currentVehicle=null;
+            document.getElementById('vehicleUI').classList.remove('visible');
+            showMessage('已离开载具');
+        }
+
+        function updateVehicle() {
+            if (!player.inVehicle || !player.currentVehicle) return;
+            gunGroup.visible = false; // 第三人称驾驶时隐藏手枪
+            const v = player.currentVehicle;
+            if (Math.abs(v.speed)>0.05) {
+                driveAccum += Math.abs(v.speed);
+                if (driveAccum>=8) { missionEvent('drive', driveAccum); driveAccum=0; }
+            }
+
+            if (keys.w) v.speed = Math.min(v.speed+v.acceleration, v.maxSpeed);
+            else if (keys.s) v.speed = Math.max(v.speed-v.acceleration, -v.maxSpeed*0.4);
+            else {
+                if (v.speed>0) v.speed=Math.max(0,v.speed-v.deceleration);
+                else if (v.speed<0) v.speed=Math.min(0,v.speed+v.deceleration);
+            }
+            if (keys[' ']) {
+                if (v.speed>0) v.speed=Math.max(0,v.speed-v.deceleration*3);
+                else if (v.speed<0) v.speed=Math.min(0,v.speed+v.deceleration*3);
+            }
+            if (Math.abs(v.speed)>0.02) {
+                const tf = Math.min(Math.abs(v.speed)/v.maxSpeed,1);
+                if (keys.a) v.rotation += v.turnSpeed*tf*Math.sign(v.speed);
+                if (keys.d) v.rotation -= v.turnSpeed*tf*Math.sign(v.speed);
+            }
+
+            const fwd = new THREE.Vector3(1,0,0).applyAxisAngle(new THREE.Vector3(0,1,0),v.rotation);
+            const newPos = v.position.clone().add(fwd.multiplyScalar(v.speed));
+            let canMove=true;
+            buildings.forEach(b=>{
+                if (Math.abs(newPos.x-b.position.x)<b.size.x/2+2 && Math.abs(newPos.z-b.position.z)<b.size.z/2+2) {
+                    canMove=false; v.speed*=-0.3;
+                }
+            });
+            if (newPos.x<-190||newPos.x>190||newPos.z<-190||newPos.z>190) { canMove=false; v.speed*=-0.3; }
+            if (canMove) v.position.copy(newPos);
+            v.mesh.position.copy(v.position); v.mesh.rotation.y=v.rotation;
+
+            // 第三人称相机
+            const off = new THREE.Vector3(-9,5.5,0).applyAxisAngle(new THREE.Vector3(0,1,0),v.rotation);
+            camera.position.lerp(v.position.clone().add(off),0.1);
+            const look = v.position.clone().add(new THREE.Vector3(9,0,0).applyAxisAngle(new THREE.Vector3(0,1,0),v.rotation));
+            camera.lookAt(look);
+
+            document.getElementById('vehicleSpeed').textContent = `${Math.abs(Math.round(v.speed*100))} km/h`;
+            player.position.copy(v.position); player.position.y=2;
+
+            // 撞人
+            if (Math.abs(v.speed)>0.12) {
+                npcs.forEach(n=>{
+                    if (!n.dead && n.mesh.position.distanceTo(v.position)<3) killNPC(n,'vehicle');
+                });
+            }
+            // 撞警车：按车速扣血并让玩家车减速，警车血厚不会一撞就爆
+            const ramNow=Date.now();
+            for (let i=police.length-1;i>=0;i--) {
+                const c=police[i];
+                if (c.retreating) continue;
+                if (v.position.distanceTo(c.position)<4 && Math.abs(v.speed)>0.12) {
+                    if (ramNow-c.lastRamAt<500) continue;
+                    c.lastRamAt=ramNow;
+                    const dmg=Math.round(18+Math.abs(v.speed)*70);
+                    // 把警车撞开一点，避免贴脸连续判定
+                    const push=c.position.clone().sub(v.position); push.y=0;
+                    if (push.length()<0.01) push.set(1,0,0);
+                    push.normalize().multiplyScalar(1.8);
+                    c.position.add(push);
+                    c.path=[]; c.repathAt=0;
+                    v.speed*=0.4;
+                    damagePolice(c, dmg, 'ram');
+                }
+            }
+        }
+
+        // ==================== 导航网格 + A* 寻路 ====================
+        const NAV_STEP=20, NAV_MIN=-180, NAV_N=19;
+        const NAV_Y=new THREE.Vector3(0,1,0);
+        let navBlocked=[], navReady=false;
+        function buildNavGrid() {
+            navBlocked=[];
+            for (let i=0;i<NAV_N;i++) {
+                navBlocked[i]=[];
+                for (let j=0;j<NAV_N;j++) {
+                    const x=NAV_MIN+i*NAV_STEP, z=NAV_MIN+j*NAV_STEP;
+                    let bad=false;
+                    for (const b of buildings) {
+                        if (Math.abs(x-b.position.x)<b.size.x/2+3.5 && Math.abs(z-b.position.z)<b.size.z/2+3.5) { bad=true; break; }
+                    }
+                    navBlocked[i][j]=bad;
+                }
+            }
+            navReady=true;
+        }
+        function navIdx(v) { return Math.max(0,Math.min(NAV_N-1,Math.round((v-NAV_MIN)/NAV_STEP))); }
+        function nearestOpen(i,j) {
+            if (!navBlocked[i][j]) return [i,j];
+            for (let r=1;r<=5;r++) {
+                for (let di=-r;di<=r;di++) for (let dj=-r;dj<=r;dj++) {
+                    const ni=i+di, nj=j+dj;
+                    if (ni>=0&&ni<NAV_N&&nj>=0&&nj<NAV_N&&!navBlocked[ni][nj]) return [ni,nj];
+                }
+            }
+            return null;
+        }
+        // A*：返回世界坐标航路点数组
+        function astar(from, to) {
+            if (!navReady) return [to.clone()];
+            const S=nearestOpen(navIdx(from.x),navIdx(from.z)), G=nearestOpen(navIdx(to.x),navIdx(to.z));
+            if (!S||!G) return [to.clone()];
+            const key=(i,j)=>i*NAV_N+j;
+            const start=key(S[0],S[1]), goal=key(G[0],G[1]);
+            const open=[start], came=new Map(), gScore=new Map(), fScore=new Map(), closed=new Set();
+            gScore.set(start,0); fScore.set(start,Math.hypot(S[0]-G[0],S[1]-G[1]));
+            let iter=0;
+            while (open.length && iter++<800) {
+                let bi=0;
+                for (let k=1;k<open.length;k++) if (fScore.get(open[k])<fScore.get(open[bi])) bi=k;
+                const cur=open.splice(bi,1)[0];
+                if (cur===goal) {
+                    const path=[]; let c=cur;
+                    while (c!==undefined) {
+                        path.push(new THREE.Vector3(NAV_MIN+Math.floor(c/NAV_N)*NAV_STEP,0,NAV_MIN+(c%NAV_N)*NAV_STEP));
+                        c=came.get(c);
+                    }
+                    path.reverse(); path.shift(); path.push(to.clone());
+                    return path;
+                }
+                closed.add(cur);
+                const ci=Math.floor(cur/NAV_N), cj=cur%NAV_N;
+                const nb=[[ci+1,cj],[ci-1,cj],[ci,cj+1],[ci,cj-1]];
+                for (const [ni,nj] of nb) {
+                    if (ni<0||ni>=NAV_N||nj<0||nj>=NAV_N||navBlocked[ni][nj]) continue;
+                    const nk=key(ni,nj);
+                    if (closed.has(nk)) continue;
+                    const ng=(gScore.get(cur)||0)+1;
+                    if (!gScore.has(nk)||ng<gScore.get(nk)) {
+                        came.set(nk,cur); gScore.set(nk,ng);
+                        fScore.set(nk,ng+Math.hypot(ni-G[0],nj-G[1]));
+                        if (!open.includes(nk)) open.push(nk);
+                    }
+                }
+            }
+            return [to.clone()];
+        }
+        function isBlocked(p, pad=2.4) {
+            for (const b of buildings) {
+                if (Math.abs(p.x-b.position.x)<b.size.x/2+pad && Math.abs(p.z-b.position.z)<b.size.z/2+pad) return true;
+            }
+            return Math.abs(p.x)>190||Math.abs(p.z)>190;
+        }
+        // 视线检测：两点之间无遮挡则可直接追击
+        function lineClear(a,b) {
+            const steps=Math.ceil(a.distanceTo(b)/7);
+            for (let k=1;k<=steps;k++) {
+                const x=a.x+(b.x-a.x)*k/steps, z=a.z+(b.z-a.z)*k/steps;
+                for (const bd of buildings) {
+                    if (Math.abs(x-bd.position.x)<bd.size.x/2+3 && Math.abs(z-bd.position.z)<bd.size.z/2+3) return false;
+                }
+            }
+            return true;
+        }
+        // 目标点：玩家在车上时预判拦截；每辆车带不同包抄偏移
+        function policeGoal(cop) {
+            const goal=player.position.clone();
+            if (player.inVehicle && player.currentVehicle) {
+                const v=player.currentVehicle;
+                const pf=new THREE.Vector3(1,0,0).applyAxisAngle(NAV_Y,v.rotation);
+                goal.add(pf.multiplyScalar(Math.min(cop.position.distanceTo(player.position)*0.3,20)));
+            }
+            // 距离玩家很近时取消包抄偏移，直接撞向玩家；远距离才展开包抄
+            const distToPlayer=cop.position.distanceTo(player.position);
+            const flankScale=Math.min(1,Math.max(0,(distToPlayer-10)/40));
+            goal.x+=Math.cos(cop.flank)*cop.flankR*flankScale;
+            goal.z+=Math.sin(cop.flank)*cop.flankR*flankScale;
+            goal.x=Math.max(-185,Math.min(185,goal.x));
+            goal.z=Math.max(-185,Math.min(185,goal.z));
+            return goal;
+        }
+
+        // ==================== 警察AI ====================
+        function spawnPolice() {
+            if (wantedLevel <= 0) return false;
+            if (police.length >= policeCap()) return false;
+            const now = Date.now();
+            if (now < nextPoliceSpawnAt) return false;
+            let px=0,pz=0,ok=false;
+            for (let t=0;t<26&&!ok;t++) {
+                const a=Math.random()*Math.PI*2, d=45+Math.random()*40;
+                px=player.position.x+Math.cos(a)*d; pz=player.position.z+Math.sin(a)*d;
+                if (Math.abs(px)>185||Math.abs(pz)>185) continue;
+                if (!isBlocked(new THREE.Vector3(px,0,pz),3)) ok=true;
+            }
+            if (!ok) return false;
+            const g=new THREE.Group();
+            const car=new THREE.Mesh(new THREE.BoxGeometry(4.2,1.6,2.4),new THREE.MeshLambertMaterial({color:0x0000AA}));
+            car.position.y=0.8; car.castShadow=true; g.add(car);
+            const lb=new THREE.Mesh(new THREE.BoxGeometry(2,0.3,0.2),new THREE.MeshLambertMaterial({color:0xFF0000,emissive:0xFF0000,emissiveIntensity:0.5}));
+            lb.position.set(0,1.8,0); g.add(lb);
+            const wg=new THREE.CylinderGeometry(0.4,0.4,0.25,8), wm=new THREE.MeshLambertMaterial({color:0x111111});
+            [[-1.3,0.4,1.2],[-1.3,0.4,-1.2],[1.3,0.4,1.2],[1.3,0.4,-1.2]].forEach(p=>{
+                const w=new THREE.Mesh(wg,wm); w.rotation.z=Math.PI/2; w.position.set(...p); g.add(w);
+            });
+            // 警车血条：单张 Canvas 贴图 Sprite，车顶居中（不随车头旋转偏移、不与背景条重叠闪烁）
+            const maxHp=120;
+            const barCanvas=document.createElement('canvas'); barCanvas.width=128; barCanvas.height=16;
+            const barTex=new THREE.CanvasTexture(barCanvas);
+            const bar=new THREE.Sprite(new THREE.SpriteMaterial({map:barTex,transparent:true,depthWrite:false}));
+            bar.scale.set(3.6,0.45,1); bar.position.set(0,3.8,0); bar.raycast=()=>{}; g.add(bar);
+            g.position.set(px,0,pz); scene.add(g);
+            const cop={
+                mesh:g, lightBar:lb, barCanvas, barTex, position:new THREE.Vector3(px,0.8,pz), rotation:0,
+                hp:maxHp, maxHp,
+                speed:0.1+wantedLevel*0.03, maxSpeed:0.22+wantedLevel*0.045, turnSpeed:0.045,
+                path:[], repathAt:0, lastPos:new THREE.Vector3(px,0,pz), stuckAt:now,
+                recoverUntil:0, flank:Math.random()*Math.PI*2, flankR:5+Math.random()*9,
+                retreating:false, retreatAt:0, lastRamAt:0
+            };
+            g.userData.entity={kind:'police',ref:cop};
+            police.push(cop);
+            updatePoliceBar(cop); // 初始化血条贴图
+            nextPoliceSpawnAt = now + 6000 + wantedLevel*1200; // 下一辆至少 7~12 秒后才会出现
+            return true;
+        }
+
+        // 警车转向与移动（返回当前朝向与目标的贴合度 0~1）
+        function steerCop(cop, aim, now, baseSpeed) {
+            const td=new THREE.Vector3(aim.x-cop.position.x,0,aim.z-cop.position.z);
+            if (td.length()>0.001) td.normalize();
+            const cur=new THREE.Vector3(1,0,0).applyAxisAngle(NAV_Y,cop.rotation);
+            const cross=cur.x*td.z-cur.z*td.x, dot=cur.dot(td);
+            const diff=Math.atan2(cross,dot);
+            // 载具前进方向为 (cosθ,0,-sinθ)，atan2(cross,dot)=θ-目标角，应减去偏差才能转向目标
+            cop.rotation-=Math.sign(diff)*Math.min(Math.abs(diff),cop.turnSpeed);
+            // 转弯减速，脱困时倒车
+            const align=Math.max(0,dot);
+            let targetSpeed=(0.35+0.65*align)*baseSpeed;
+            if (now<cop.recoverUntil) { cop.rotation-=cop.turnSpeed*1.6; targetSpeed=-cop.speed*0.6; }
+            const dir=new THREE.Vector3(1,0,0).applyAxisAngle(NAV_Y,cop.rotation).multiplyScalar(targetSpeed);
+            const np=cop.position.clone().add(dir);
+            if (isBlocked(np)) {
+                const sx=new THREE.Vector3(cop.position.x+dir.x,0,cop.position.z+dir.z);
+                const sz=new THREE.Vector3(cop.position.x,0,cop.position.z+dir.z);
+                if (!isBlocked(sx)) np.z=cop.position.z;
+                else if (!isBlocked(sz)) np.x=cop.position.x;
+                else { np.copy(cop.position); cop.path=[]; cop.repathAt=0; }
+            }
+            cop.position.copy(np);
+            cop.mesh.position.copy(cop.position); cop.mesh.position.y=0; cop.mesh.rotation.y=cop.rotation;
+            return align;
+        }
+
+        let policeRepathCursor=0;
+        function updatePolice() {
+            const now=Date.now();
+            // 每帧最多 2 辆车重算路径，分摊 A* 开销
+            if (police.length) {
+                for (let k=0;k<2;k++) {
+                    const cop=police[policeRepathCursor%police.length];
+                    policeRepathCursor++;
+                    if (cop && !cop.retreating && now>=cop.repathAt) {
+                        cop.path=astar(cop.position,policeGoal(cop));
+                        cop.repathAt=now+850+Math.random()*600;
+                    }
+                }
+            }
+            for (let i=police.length-1;i>=0;i--) {
+                const cop=police[i];
+                const flash=Math.sin(now*(wantedLevel>3?0.01:0.005))>0;
+                cop.lightBar.material.emissiveIntensity=flash?1:0.2;
+                cop.lightBar.material.color.setHex(flash?0xFF0000:0x0000FF);
+                cop.lightBar.material.emissive.setHex(flash?0xFF0000:0x0000FF);
+
+                // 被叫撤退：调头远离玩家，跑远或到时间后退出场景
+                if (cop.retreating) {
+                    if (now>=cop.retreatAt || cop.position.distanceTo(player.position)>95) {
+                        scene.remove(cop.mesh); police.splice(i,1); continue;
+                    }
+                    const away=cop.position.clone().sub(player.position); away.y=0; // 远离玩家的方向
+                    if (away.length()<0.01) away.set(1,0,0);
+                    away.normalize();
+                    const aim=cop.position.clone().add(away.multiplyScalar(40));
+                    aim.x=Math.max(-182,Math.min(182,aim.x)); aim.z=Math.max(-182,Math.min(182,aim.z));
+                    steerCop(cop, aim, now, cop.maxSpeed*0.95);
+                    continue;
+                }
+
+                const goal=policeGoal(cop);
+                const directDist=cop.position.distanceTo(player.position);
+                // 近距离且视线通畅：放弃路径，直接扑向玩家
+                if (directDist<30 && lineClear(cop.position,player.position)) cop.path=[];
+                let aim=goal;
+                if (cop.path && cop.path.length) {
+                    while (cop.path.length>1 && cop.position.distanceTo(cop.path[0])<7) cop.path.shift();
+                    aim=cop.path[0];
+                }
+                // 离得远全速追，快贴脸时略微收油
+                const baseSpeed=directDist>32?cop.maxSpeed:(directDist<9?cop.speed*0.55:cop.speed);
+                steerCop(cop, aim, now, baseSpeed);
+
+                // 卡住检测：1.6 秒位移过小则倒车脱困并重算路径
+                if (now-cop.stuckAt>1600) {
+                    if (cop.position.distanceTo(cop.lastPos)<1.2) { cop.recoverUntil=now+700; cop.path=[]; cop.repathAt=0; }
+                    cop.lastPos.copy(cop.position); cop.stuckAt=now;
+                }
+                // 撞击玩家：两下毙命（50×2），全局 0.9 秒冷却避免多车叠伤瞬秒
+                if (cop.position.distanceTo(player.position)<3 && now-lastPlayerHitAt>900) {
+                    lastPlayerHitAt=now;
+                    damagePlayer(player.inVehicle?POLICE_DMG_VEHICLE:POLICE_DMG_FOOT);
+                }
+            }
+            // 定时补车：有数量上限、有生成间隔，不会连环刷车
+            if (wantedLevel>0 && police.length<policeCap() && now>=nextPoliceSpawnAt) spawnPolice();
+        }
+
+        function damagePlayer(amount) {
+            if (armor>0) {
+                const absorbed=Math.min(armor,amount);
+                armor-=absorbed; amount-=absorbed;
+            }
+            health-=amount;
+            updateUI();
+            const df=document.getElementById('damageFlash');
+            df.classList.add('active');
+            setTimeout(()=>df.classList.remove('active'),150);
+            if (health<=0) gameOver();
+        }
+
+        // ==================== 抢劫系统 ====================
+        function tryInteract() {
+            if (isHeisting || player.inVehicle) return;
+            let near=null, nd=Infinity;
+            heistTargets.forEach(t=>{
+                if (t.cooldownUntil>Date.now()) return;
+                const d=player.position.distanceTo(t.position);
+                if (d<t.radius && d<nd) { nd=d; near=t; }
+            });
+            if (near) startHeist(near);
+        }
+        function startHeist(t) {
+            isHeisting=true; currentTarget=t; heistProgress=0;
+            currentState=GameState.HEISTING; player.canMove=false;
+            document.getElementById('heistProgress').classList.add('visible');
+            document.getElementById('interactionPrompt').classList.remove('visible');
+            showMessage(`开始抢劫 ${t.name}！保持警惕！`);
+        }
+        function updateHeist() {
+            if (!isHeisting||!currentTarget) return;
+            heistProgress+=16.67;
+            document.getElementById('progressFill').style.width=Math.min((heistProgress/currentTarget.heistTime)*100,100)+'%';
+            if (Math.random()<0.006 && wantedLevel<5) increaseWanted(1);
+            if (heistProgress>=currentTarget.heistTime) completeHeist();
+        }
+        function completeHeist() {
+            if (!currentTarget) return;
+            money+=currentTarget.reward; heistsCompleted++;
+            heistByType[currentTarget.type]=(heistByType[currentTarget.type]||0)+1;
+            missionEvent('heist');
+            if (currentTarget.type==='bank') missionEvent('bank');
+            if (currentTarget.type==='jewelry') missionEvent('jewelry');
+            missionEvent('earn', currentTarget.reward);
+            currentTarget.cooldownUntil=Date.now()+HEIST_COOLDOWN_MS; // 时间戳冷却，无定时器泄漏
+            showMessage(`抢劫成功！获得 $${currentTarget.reward}`);
+            increaseWanted(1);
+            isHeisting=false; currentState=GameState.PLAYING; player.canMove=true;
+            document.getElementById('heistProgress').classList.remove('visible');
+            updateUI();
+        }
+
+        // ==================== 玩家移动 ====================
+        function updatePlayer() {
+            if (!player.canMove || player.inVehicle) return;
+            gunGroup.visible = true; // 第一人称显示手枪
+            const speed=keys.shift?player.runSpeed:player.speed;
+            const fwd=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion); fwd.y=0; fwd.normalize();
+            const right=new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion); right.y=0; right.normalize();
+            const dir=new THREE.Vector3();
+            if (keys.w) dir.add(fwd);
+            if (keys.s) dir.sub(fwd);
+            if (keys.a) dir.sub(right);
+            if (keys.d) dir.add(right);
+            if (dir.length()>0) { dir.normalize(); player.position.add(dir.multiplyScalar(speed)); }
+            player.position.x=Math.max(-190,Math.min(190,player.position.x));
+            player.position.z=Math.max(-190,Math.min(190,player.position.z));
+            buildings.forEach(b=>{
+                const dx=Math.abs(player.position.x-b.position.x), dz=Math.abs(player.position.z-b.position.z);
+                const hw=b.size.x/2+1.5, hd=b.size.z/2+1.5;
+                if (dx<hw && dz<hd) {
+                    const px=player.position.x-b.position.x, pz=player.position.z-b.position.z;
+                    if (Math.abs(px)/hw>Math.abs(pz)/hd) player.position.x=b.position.x+Math.sign(px)*hw;
+                    else player.position.z=b.position.z+Math.sign(pz)*hd;
+                }
+            });
+            camera.rotation.y=yaw; camera.rotation.x=pitch;
+            camera.position.set(player.position.x,player.height,player.position.z);
+        }
+
+        // ==================== 通缉系统 ====================
+        function updateWanted() {
+            if (wantedLevel>0 && !isHeisting && Math.random()<0.0003) {
+                const before=wantedLevel;
+                wantedLevel--;
+                updateUI();
+                if (wantedLevel===0) {
+                    escapedFrom=Math.max(escapedFrom,before);
+                    document.body.classList.remove('wanted-flash');
+                    showMessage('通缉清零！警察撤退了');
+                    police.forEach(p=>scene.remove(p.mesh));
+                    police.length=0;
+                    npcs.forEach(n=>{ if (n.state==='flee') n.state='walk'; });
+                }
+            }
+        }
+
+        // ==================== 商店系统 ====================
+        // 商品：needCheck 返回 true 表示"当前无需购买"（如满血），用于禁用按钮
+        const shopItems = [
+            { id:'ammo', icon:'🔫', name:'弹药 x30', desc:'补充30发备弹', price:200,
+              maxed:()=> weapon.reserve>=180 },
+            { id:'health', icon:'❤️', name:'医疗包', desc:'生命值恢复到100%', price:300,
+              maxed:()=> health>=100 },
+            { id:'armor', icon:'🛡️', name:'防弹衣', desc:'获得50点护甲（上限100）', price:500,
+              maxed:()=> armor>=100 },
+            { id:'ammo90', icon:'🎯', name:'弹药 x90', desc:'大量备弹补给', price:500,
+              maxed:()=> weapon.reserve>=180 },
+            { id:'clear', icon:'👮', name:'贿赂警察', desc:'清除所有通缉星级', price:2500,
+              maxed:()=> wantedLevel===0 },
+            { id:'sedan', icon:'🚙', name:'轿车', desc:'在附近空地送达一辆轿车', price:1200,
+              maxed:()=> false },
+            { id:'sports', icon:'🏎️', name:'跑车', desc:'空地生成一辆跑车', price:4000,
+              maxed:()=> false }
+        ];
+
+        function shopToast(text, isError=false) {
+            const t = document.getElementById('shopToast');
+            t.textContent = text;
+            t.classList.toggle('error', isError);
+            t.classList.add('visible');
+            clearTimeout(shopToast._t);
+            shopToast._t = setTimeout(()=> t.classList.remove('visible'), 1800);
+        }
+
+        function openShop() {
+            if (player.inVehicle) { showMessage('需要先下车才能进入商店'); return; }
+            currentState=GameState.SHOP;
+            releaseLock();
+            document.getElementById('resumeHint').style.display='none';
+            document.getElementById('shopPanel').style.display='flex';
+            document.body.style.cursor='default';
+            renderShop();
+        }
+        function closeShop() {
+            currentState=GameState.PLAYING;
+            document.getElementById('shopPanel').style.display='none';
+            document.body.style.cursor='none';
+            // 不立即 requestPointerLock（浏览器会拒绝），显示提示让用户点击恢复
+            document.getElementById('resumeHint').style.display='block';
+        }
+        function renderShop() {
+            document.getElementById('shopMoney').textContent=`当前资金：$${money.toLocaleString()} · 生命 ${Math.round(health)}% · 护甲 ${Math.round(armor)} · 备弹 ${weapon.reserve}`;
+            const grid=document.getElementById('shopGrid');
+            grid.innerHTML='';
+            shopItems.forEach(item=>{
+                const maxed = item.maxed ? item.maxed() : false;
+                const canAfford = money>=item.price;
+                const disabled = !canAfford || maxed;
+                let btnText = '购买';
+                if (maxed) btnText = '已满';
+                else if (!canAfford) btnText = '钱不够';
+                const div=document.createElement('div');
+                div.className='shop-item'+(maxed?' maxed':'');
+                div.innerHTML=`
+                    <div class="icon">${item.icon}</div>
+                    <div class="name">${item.name}</div>
+                    <div class="desc">${item.desc}</div>
+                    <div class="price">+$${item.price}</div>
+                    <button class="buy-btn" ${disabled?'disabled':''}>${btnText}</button>
+                `;
+                if (!disabled) div.querySelector('.buy-btn').addEventListener('click',()=>buyItem(item));
+                grid.appendChild(div);
+            });
+        }
+        function buyItem(item) {
+            // 二次校验（防止动态状态变化后仍购买）
+            if (item.maxed && item.maxed()) { shopToast('当前无需购买此项', true); renderShop(); return; }
+            if (money<item.price) { shopToast('资金不足！', true); return; }
+            money-=item.price;
+            moneySpent+=item.price;
+            switch(item.id) {
+                case 'ammo': weapon.reserve+=30; shopToast('备弹 +30'); break;
+                case 'health': health=100; shopToast('生命值已回满'); break;
+                case 'armor': armor=Math.min(armor+50,100); shopToast(`护甲 +50（当前 ${Math.round(armor)}）`); break;
+                case 'ammo90': weapon.reserve+=90; shopToast('备弹 +90'); break;
+                case 'clear':
+                    wantedLevel=0;
+                    police.forEach(p=>scene.remove(p.mesh)); police.length=0;
+                    document.body.classList.remove('wanted-flash');
+                    npcs.forEach(n=>{ if(n.state==='flee') n.state='walk'; });
+                    shopToast('通缉已清除');
+                    break;
+                case 'sedan': {
+                    const spot = findOpenSpot(player.position.x, player.position.z);
+                    const cols=[0xCC0000,0x0066CC,0xFFFFFF,0x111111,0xFFCC00,0x888888,0x228B22];
+                    createVehicle(spot.x, spot.z, yaw, cols[Math.floor(Math.random()*cols.length)], 'sedan');
+                    shopToast('轿车已送达空地！');
+                    break;
+                }
+                case 'sports': {
+                    const spot = findOpenSpot(player.position.x, player.position.z);
+                    createVehicle(spot.x, spot.z, yaw, 0xFF0000, 'sports');
+                    shopToast('跑车已送达空地！');
+                    break;
+                }
+            }
+            missionEvent('buy');
+            updateUI(); updateWeaponUI(); renderShop();
+        }
+        // 寻找附近不在建筑内的空地生成载具
+        function findOpenSpot(x, z) {
+            for (let r=0; r<=30; r+=3) {
+                for (let a=0; a<12; a++) {
+                    const ang = a/12*Math.PI*2;
+                    const px = x+Math.cos(ang)*r, pz = z+Math.sin(ang)*r;
+                    if (Math.abs(px)>185||Math.abs(pz)>185) continue;
+                    let clear = true;
+                    buildings.forEach(b=>{
+                        if (Math.abs(px-b.position.x)<b.size.x/2+3 && Math.abs(pz-b.position.z)<b.size.z/2+3) clear=false;
+                    });
+                    if (clear) return {x:px, z:pz};
+                }
+            }
+            return {x, z}; // 兜底
+        }
+
+        // ==================== 任务系统 ====================
+        const missions = [
+            { id:'first',   icon:'💰', name:'初次行动',     desc:'完成 1 次抢劫',                type:'heist',   need:1,     reward:1500 },
+            { id:'serial',  icon:'🏦', name:'连环劫匪',     desc:'累计完成 5 次抢劫',            type:'heist',   need:5,     reward:4000 },
+            { id:'bank',    icon:'🏛️', name:'银行大劫案',   desc:'抢劫银行 2 次',                type:'bank',    need:2,     reward:6000 },
+            { id:'jewel',   icon:'💎', name:'珠宝大盗',     desc:'抢劫珠宝店 2 次',              type:'jewelry', need:2,     reward:6000 },
+            { id:'most',    icon:'⭐', name:'头号通缉犯',   desc:'达到 5 星通缉',                type:'wanted5', need:1,     reward:3500 },
+            { id:'survive', icon:'🚨', name:'逍遥法外',     desc:'3 星以上通缉累计存活 45 秒',   type:'survive', need:45,    reward:5000 },
+            { id:'drive',   icon:'🏎️', name:'飙车党',       desc:'驾驶载具行驶 800 距离',        type:'drive',   need:800,   reward:2500 },
+            { id:'copcar',  icon:'👮', name:'清除障碍',     desc:'击毁 5 辆警车',                type:'copcar',  need:5,     reward:4000 },
+            { id:'buy',     icon:'🛒', name:'军火客户',     desc:'在黑市消费 3 次',              type:'buy',     need:3,     reward:2000 },
+            { id:'rich',    icon:'💵', name:'犯罪大亨',     desc:'累计赚取 $30000',              type:'earn',    need:30000, reward:8000 }
+        ];
+        let missionStats = {};
+        let missionsDone = 0;
+        let lastSurviveTick = 0, driveAccum = 0;
+
+        function resetMissions() {
+            missionStats = { heist:0, bank:0, jewelry:0, wanted5:0, survive:0, drive:0, copcar:0, buy:0, earn:0 };
+            missionsDone = 0;
+            lastSurviveTick = 0; driveAccum = 0;
+            missions.forEach(m=>{ m.done=false; });
+            renderMissions(); updateMissionHUD();
+        }
+        function missionEvent(type, amount=1) {
+            if (currentState===GameState.MENU || currentState===GameState.GAMEOVER) return;
+            missionStats[type] = (missionStats[type]||0) + amount;
+            missions.forEach(m=>{
+                if (m.done || m.type!==type) return;
+                if (missionStats[type] >= m.need) {
+                    m.done=true; missionsDone++; money+=m.reward;
+                    showMessage(`✅ 任务完成：${m.name}　+$${m.reward.toLocaleString()}`,'mission');
+                    updateUI();
+                }
+            });
+            if (document.getElementById('missionPanel').style.display==='flex') renderMissions();
+            updateMissionHUD();
+        }
+        function renderMissions() {
+            const list=document.getElementById('missionList');
+            const earned=missions.filter(m=>m.done).reduce((a,m)=>a+m.reward,0);
+            document.getElementById('missionSummary').textContent=`已完成 ${missionsDone} / ${missions.length} · 任务奖励 $${earned.toLocaleString()}`;
+            list.innerHTML='';
+            missions.forEach(m=>{
+                const cur=Math.min(missionStats[m.type]||0,m.need);
+                const pct=Math.round(cur/m.need*100);
+                const d=document.createElement('div');
+                d.className='mission-card'+(m.done?' done':'');
+                d.innerHTML=`<div class="mi">${m.icon}</div><div class="mb">
+                    <div class="mn">${m.name} ${m.done?'✅':''}</div>
+                    <div class="md">${m.desc}</div>
+                    <div class="mbar"><div class="mfill" style="width:${pct}%"></div></div>
+                    <div class="mp"><span>${Math.round(cur).toLocaleString()} / ${m.need.toLocaleString()}</span><span class="mr">+$${m.reward.toLocaleString()}</span></div>
+                </div>`;
+                list.appendChild(d);
+            });
+        }
+        function updateMissionHUD() {
+            const hud=document.getElementById('missionHUD');
+            const active=missions.find(m=>!m.done);
+            if (!active) {
+                hud.querySelector('.mh-name').textContent='全部任务已完成 🎉';
+                hud.querySelector('.mh-fill').style.width='100%';
+                hud.querySelector('.mh-prog').textContent=`${missionsDone} / ${missions.length}`;
+                return;
+            }
+            const cur=Math.min(missionStats[active.type]||0,active.need);
+            hud.querySelector('.mh-name').textContent=`${active.icon} ${active.name}`;
+            hud.querySelector('.mh-fill').style.width=(cur/active.need*100)+'%';
+            hud.querySelector('.mh-prog').textContent=`${Math.round(cur).toLocaleString()} / ${active.need.toLocaleString()}`;
+        }
+        function openMissions() {
+            if (!isInGame()) return;
+            currentState=GameState.MISSIONS;
+            releaseLock();
+            document.getElementById('resumeHint').style.display='none';
+            document.getElementById('missionPanel').style.display='flex';
+            renderMissions();
+        }
+        function closeMissions() {
+            currentState=GameState.PLAYING;
+            document.getElementById('missionPanel').style.display='none';
+            document.getElementById('resumeHint').style.display='block';
+        }
+        function updateMissionTimers() {
+            const now=Date.now();
+            if (wantedLevel>=3) {
+                if (!lastSurviveTick) lastSurviveTick=now;
+                if (now-lastSurviveTick>=1000) { missionEvent('survive',1); lastSurviveTick=now; }
+            } else lastSurviveTick=0;
+        }
+
+        // ==================== UI ====================
+        function updateUI() {
+            document.getElementById('moneyValue').textContent=`$${money.toLocaleString()}`;
+            let hpText=`${Math.max(0,Math.round(health))}%`;
+            if (armor>0) hpText+=` 🛡${Math.round(armor)}`;
+            document.getElementById('healthValue').textContent=hpText;
+            document.querySelectorAll('.star').forEach((s,i)=>s.classList.toggle('active',i<wantedLevel));
+        }
+        function updateWeaponUI() {
+            let txt = `${weapon.ammo} / ${weapon.reserve}`;
+            if (weapon.ammo===0 && weapon.reserve>0) txt = hint('按 R 换弹','点 ♻️ 换弹');
+            document.getElementById('ammoCount').textContent=txt;
+            document.getElementById('ammoCount').classList.toggle('low',weapon.ammo<=5);
+        }
+        function showMessage(text, type='') {
+            const log=document.getElementById('messageLog');
+            const msg=document.createElement('div');
+            msg.className='message'+' '+type;
+            msg.textContent=text;
+            log.appendChild(msg);
+            setTimeout(()=>msg.remove(),3000);
+        }
+        function updateInteractionPrompt() {
+            if (isHeisting || currentState===GameState.SHOP || currentState===GameState.MISSIONS) return;
+            const prompt=document.getElementById('interactionPrompt');
+            if (player.inVehicle) {
+                prompt.textContent=hint('按 F 离开载具','点 🚗 按钮离开载具'); prompt.classList.add('visible'); return;
+            }
+            let nearVeh=null, nv=Infinity;
+            vehicles.forEach(v=>{
+                if(v.occupied)return;
+                const d=player.position.distanceTo(v.position);
+                if(d<8&&d<nv){nv=d;nearVeh=v;}
+            });
+            if (nearVeh) { prompt.textContent=hint('按 F 进入载具 · 按 B 打开商店','点 🚗 上车 · 点 🛒 打开商店'); prompt.classList.add('visible'); return; }
+            let near=null, nd=Infinity;
+            heistTargets.forEach(t=>{
+                const d=player.position.distanceTo(t.position);
+                if(d<t.radius&&d<nd){nd=d;near=t;}
+            });
+            const cdLeft = near ? Math.max(0, near.cooldownUntil-Date.now()) : 0;
+            if (near && cdLeft===0) {
+                prompt.textContent=`${hint('按 E','点 💰')} 抢劫 ${near.name} ($${near.reward})`;
+                prompt.classList.add('visible');
+            } else if (near && cdLeft>0) {
+                prompt.textContent=`${near.name} 冷却中 (${Math.ceil(cdLeft/1000)}s)`;
+                prompt.classList.add('visible');
+            } else {
+                prompt.classList.remove('visible');
+            }
+        }
+
+        // ==================== 小地图 ====================
+        function updateMinimap() {
+            const canvas=document.getElementById('minimapCanvas');
+            const ctx=canvas.getContext('2d');
+            canvas.width=190; canvas.height=190;
+            ctx.fillStyle='#1a1a2e'; ctx.fillRect(0,0,190,190);
+            const scale=0.19;
+            const ox=95-player.position.x*scale, oz=95-player.position.z*scale;
+            ctx.strokeStyle='#333'; ctx.lineWidth=2;
+            for(let x=-180;x<=180;x+=40){ctx.beginPath();ctx.moveTo(x*scale+ox,0);ctx.lineTo(x*scale+ox,190);ctx.stroke();}
+            for(let z=-180;z<=180;z+=40){ctx.beginPath();ctx.moveTo(0,z*scale+oz);ctx.lineTo(190,z*scale+oz);ctx.stroke();}
+            buildings.forEach(b=>{
+                ctx.fillStyle=b.type==='bank'?'#FFD700':(b.type==='jewelry'?'#FF1493':(b.type==='store'?'#FF6347':'#555'));
+                const bx=b.position.x*scale+ox, bz=b.position.z*scale+oz;
+                ctx.fillRect(bx-Math.max(b.size.x*scale,4)/2,bz-Math.max(b.size.z*scale,4)/2,Math.max(b.size.x*scale,4),Math.max(b.size.z*scale,4));
+            });
+            vehicles.forEach(v=>{
+                if(v.occupied)return;
+                ctx.fillStyle='#AAAAAA';ctx.beginPath();ctx.arc(v.position.x*scale+ox,v.position.z*scale+oz,3,0,Math.PI*2);ctx.fill();
+            });
+            npcs.forEach(n=>{
+                if(n.dead)return;
+                ctx.fillStyle='#FFFFFF';ctx.beginPath();ctx.arc(n.position.x*scale+ox,n.position.z*scale+oz,2,0,Math.PI*2);ctx.fill();
+            });
+            heistTargets.forEach(t=>{
+                if(t.cooldownUntil>Date.now())return;
+                ctx.fillStyle='#00FF00';ctx.beginPath();ctx.arc(t.position.x*scale+ox,t.position.z*scale+oz,4,0,Math.PI*2);ctx.fill();
+            });
+            police.forEach(p=>{
+                ctx.fillStyle='#FF0000';ctx.beginPath();ctx.arc(p.position.x*scale+ox,p.position.z*scale+oz,3,0,Math.PI*2);ctx.fill();
+            });
+            ctx.fillStyle=player.inVehicle?'#FFFF00':'#00FFFF';
+            ctx.beginPath();ctx.arc(95,95,5,0,Math.PI*2);ctx.fill();
+            ctx.strokeStyle='#00FFFF';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(95,95);
+            ctx.lineTo(95+Math.sin(player.inVehicle?player.currentVehicle.rotation:yaw)*12,95+Math.cos(player.inVehicle?player.currentVehicle.rotation:yaw)*12);ctx.stroke();
+        }
+
+        // ==================== 游戏流程 ====================
+        function startGame() {
+            document.getElementById('startScreen').style.display='none';
+            document.getElementById('gameOver').style.display='none';
+            document.getElementById('shopPanel').style.display='none';
+            document.getElementById('resumeHint').style.display='none';
+            document.getElementById('missionPanel').style.display='none';
+            document.getElementById('achPanel').style.display='none';
+            currentState=GameState.PLAYING;
+            requestLock();
+
+            money=500; wantedLevel=0; health=100; armor=0;
+            heistsCompleted=0; killCount=0; isHeisting=false; heistProgress=0; currentTarget=null;
+            resetMissions();
+            resetAchievements();
+            document.getElementById('achToast').classList.remove('show');
+            weapon.ammo=30; weapon.reserve=90;
+            player.position.set(0,2,0); player.canMove=true;
+            player.inVehicle=false; player.currentVehicle=null;
+            yaw=0; pitch=0;
+            camera.rotation.set(0,0,0);
+            camera.position.set(0,2,0);
+
+            police.forEach(p=>scene.remove(p.mesh)); police.length=0;
+            nextPoliceSpawnAt=0;
+            heistTargets.forEach(t=>t.cooldownUntil=0);
+            vehicles.forEach(v=>scene.remove(v.mesh)); vehicles.length=0; // 重开清空已购车辆
+            // 复活所有NPC
+            npcs.forEach(n=>{
+                if (n.dead) {
+                    n.dead=false; n.state='walk';
+                    n.mesh.rotation.x=0; n.mesh.position.y=0;
+                    n.mesh.traverse(c=>{ if(c.isMesh&&c.material&&c.material.color) c.material.color.multiplyScalar(2); });
+                }
+            });
+
+            document.getElementById('vehicleUI').classList.remove('visible');
+            document.body.classList.remove('wanted-flash');
+            document.body.style.cursor='none';
+            updateUI(); updateWeaponUI();
+            document.getElementById('missionHUD').classList.add('visible');
+        }
+        // ==================== 成就系统 ====================
+        // hidden:true 的成就在解锁前显示为「？？？」；普通成就直接显示条件与进度
+        let heistByType = {};                 // 各类型目标的抢劫次数
+        let vehicleKills = 0, gunKills = 0;   // 撞死 / 枪杀的平民数
+        let moneySpent = 0;                   // 黑市累计消费
+        let escapedFrom = 0;                  // 最近一次通缉清零前的最高星级
+        const achievements = [
+            { id:'firstpot',   icon:'💰', name:'第一桶金',   desc:'累计抢劫收入达到 $10,000',
+              prog:()=>[Math.min(missionStats.earn||0,10000),10000], check:()=> (missionStats.earn||0)>=10000 },
+            { id:'rich100k',   icon:'💵', name:'十万富翁',   desc:'手头现金达到 $100,000',
+              prog:()=>[Math.min(money,100000),100000], check:()=> money>=100000 },
+            { id:'bank5',      icon:'🏛️', name:'银行克星',   desc:'抢劫银行 5 次',
+              prog:()=>[Math.min(heistByType.bank||0,5),5], check:()=> (heistByType.bank||0)>=5 },
+            { id:'jewel5',     icon:'💎', name:'钻石狂人',   desc:'抢劫珠宝店 5 次',
+              prog:()=>[Math.min(heistByType.jewelry||0,5),5], check:()=> (heistByType.jewelry||0)>=5 },
+            { id:'store10',    icon:'🏪', name:'便利店之王', desc:'抢劫便利店 10 次',
+              prog:()=>[Math.min(heistByType.store||0,10),10], check:()=> (heistByType.store||0)>=10 },
+            { id:'gas5',       icon:'⛽', name:'加油站常客', desc:'抢劫加油站 5 次',
+              prog:()=>[Math.min(heistByType.gasstation||0,5),5], check:()=> (heistByType.gasstation||0)>=5 },
+            { id:'roadkill',   icon:'🚗', name:'马路杀手',   desc:'开车撞死 5 名平民',
+              prog:()=>[Math.min(vehicleKills,5),5], check:()=> vehicleKills>=5 },
+            { id:'gunslinger', icon:'🔫', name:'冷血枪手',   desc:'用手枪击杀 10 名平民',
+              prog:()=>[Math.min(gunKills,10),10], check:()=> gunKills>=10 },
+            { id:'cop10',      icon:'🚓', name:'警车克星',   desc:'击毁 10 辆警车',
+              prog:()=>[Math.min(missionStats.copcar||0,10),10], check:()=> (missionStats.copcar||0)>=10 },
+            { id:'mostwanted', icon:'⭐', name:'头号公敌',   desc:'达到 5 星通缉',
+              prog:()=>[Math.min(missionStats.wanted5||0,1),1], check:()=> (missionStats.wanted5||0)>=1 },
+            { id:'escape3',    icon:'🏃', name:'金蝉脱壳',   desc:'从 3 星以上通缉中逃脱（通缉清零）',
+              prog:()=>[Math.min(escapedFrom,3),3], check:()=> escapedFrom>=3 },
+            { id:'vip',        icon:'🛒', name:'黑市大客户', desc:'在黑市累计消费 $10,000',
+              prog:()=>[Math.min(moneySpent,10000),10000], check:()=> moneySpent>=10000 },
+            { id:'drift',      icon:'🏎️', name:'环城车神',   desc:'驾驶载具行驶 3000 距离',
+              prog:()=>[Math.min(Math.round(missionStats.drive||0),3000),3000], check:()=> (missionStats.drive||0)>=3000 },
+            { id:'armored',    icon:'🛡️', name:'铜墙铁壁',   desc:'护甲叠满到 100',
+              prog:()=>[Math.min(Math.round(armor),100),100], check:()=> armor>=100 },
+            { id:'stockpile',  icon:'🎯', name:'有备无患',   desc:'备弹达到 180 发',
+              prog:()=>[Math.min(weapon.reserve,180),180], check:()=> weapon.reserve>=180 },
+            { id:'allmissions',icon:'🏁', name:'任务达人',   desc:'完成全部任务',
+              prog:()=>[missionsDone,missions.length], check:()=> missionsDone>=missions.length },
+            // —— 隐藏成就：解锁前不显示条件 ——
+            { id:'allcivilians', hidden:true, icon:'💀', name:'无人生还', desc:'杀光城市里的所有平民',
+              check:()=> npcs.length>0 && npcs.every(n=>n.dead) },
+            { id:'allcooldown',  hidden:true, icon:'🧊', name:'全城歇业', desc:'让所有可抢劫目标同时处于冷却状态',
+              check:()=> heistTargets.length>0 && heistTargets.every(t=>t.cooldownUntil>Date.now()) }
+        ];
+        function resetAchievements() {
+            achievements.forEach(a=>{ a.unlocked=false; a.unlockedAt=0; });
+            heistByType={}; vehicleKills=0; gunKills=0; moneySpent=0; escapedFrom=0;
+        }
+        function showAchievement(a) {
+            document.getElementById('achIcon').textContent=a.icon;
+            document.getElementById('achName').textContent=a.name;
+            document.getElementById('achDesc').textContent=a.desc;
+            const el=document.getElementById('achToast');
+            el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+            clearTimeout(showAchievement._t);
+            showAchievement._t=setTimeout(()=>el.classList.remove('show'), 5200);
+            showMessage(`🏆 成就解锁：${a.name}`, 'kill');
+        }
+        function updateAchievements() {
+            for (const a of achievements) {
+                if (a.unlocked) continue;
+                if (a.check()) { a.unlocked=true; a.unlockedAt=Date.now(); showAchievement(a); }
+            }
+        }
+        // 成就面板：普通成就显示条件与进度条；隐藏成就未解锁时只显示「？？？」
+        function renderAchievements() {
+            const list=document.getElementById('achList');
+            const done=achievements.filter(a=>a.unlocked).length;
+            document.getElementById('achSummary').textContent=`已解锁 ${done} / ${achievements.length}`;
+            list.innerHTML='';
+            // 排序：已解锁 → 普通未解锁 → 隐藏未解锁
+            const rank=v=> v.unlocked?0:(v.hidden?2:1);
+            const order=[...achievements].sort((x,y)=> rank(x)-rank(y));
+            order.forEach(a=>{
+                const d=document.createElement('div');
+                d.className='ach-card '+(a.unlocked?'unlocked':'locked');
+                let icon, name, desc, status, bar='';
+                if (a.hidden && !a.unlocked) {
+                    icon='🔒'; name='？？？'; desc='隐藏成就 · 达成条件后揭晓'; status='🔒 未解锁';
+                } else {
+                    icon=a.icon; name=a.name; desc=a.desc;
+                    if (a.unlocked) {
+                        const t=a.unlockedAt?new Date(a.unlockedAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}):'';
+                        status='✅ 已解锁'+(t?(' · '+t):'');
+                    } else if (a.prog) {
+                        const [cur,need]=a.prog();
+                        const pct=need>0?Math.min(100,Math.round(cur/need*100)):0;
+                        bar=`<div class="ap"><div class="apf" style="width:${pct}%"></div></div>`;
+                        status=`🔒 未解锁 · ${cur.toLocaleString()} / ${need.toLocaleString()}`;
+                    } else status='🔒 未解锁';
+                }
+                d.innerHTML=`<div class="ai">${icon}</div><div class="ab"><div class="an">${name}</div><div class="ad">${desc}</div>${bar}<div class="as">${status}</div></div>`;
+                list.appendChild(d);
+            });
+        }
+        function openAchievements() {
+            if (!isInGame()) return;
+            currentState=GameState.ACHIEVEMENTS;
+            releaseLock();
+            document.getElementById('resumeHint').style.display='none';
+            document.getElementById('achPanel').style.display='flex';
+            renderAchievements();
+        }
+        function closeAchievements() {
+            currentState=GameState.PLAYING;
+            document.getElementById('achPanel').style.display='none';
+            document.getElementById('resumeHint').style.display='block';
+        }
+
+        function gameOver() {
+            currentState=GameState.GAMEOVER;
+            releaseLock();
+            document.getElementById('resumeHint').style.display='none';
+            document.getElementById('missionHUD').classList.remove('visible');
+            document.getElementById('finalMoney').textContent=money.toLocaleString();
+            document.getElementById('finalHeists').textContent=heistsCompleted;
+            document.getElementById('finalKills').textContent=killCount;
+            document.getElementById('finalWanted').textContent=wantedLevel;
+            document.getElementById('finalMissions').textContent=missionsDone;
+            document.getElementById('finalAch').textContent=achievements.filter(a=>a.unlocked).length;
+            document.getElementById('finalAchTotal').textContent=achievements.length;
+            document.getElementById('gameOver').style.display='flex';
+            document.body.style.cursor='default';
+        }
+
+        // ==================== 主循环 ====================
+        function animate() {
+            requestAnimationFrame(animate);
+            const inGame = currentState===GameState.PLAYING || currentState===GameState.HEISTING;
+            // 失去指针锁时暂停游戏逻辑（防止暂停界面中被警察打死）
+            if (inGame && isPointerLocked) {
+                if (player.inVehicle) updateVehicle();
+                else updatePlayer();
+                // 枪后坐力动画
+                if (weapon.recoil>0) {
+                    weapon.recoil*=0.8;
+                    gunGroup.position.z=-0.6+weapon.recoil*0.08;
+                }
+                updatePolice();
+                updateNPCs();
+                updateWanted();
+                updateAchievements();
+                updateMissionTimers();
+                updateInteractionPrompt();
+                updateMinimap();
+                if (currentState===GameState.HEISTING) updateHeist();
+            }
+            renderer.render(scene,camera);
+        }
+
+        window.addEventListener('resize',()=>{
+            camera.aspect=window.innerWidth/window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth,window.innerHeight);
+        });
+
+        // ==================== 初始化 ====================
+        createGround();
+        // 建筑
+        createBank(-60,-60); createJewelryStore(60,-60); createConvenienceStore(-60,60); createGasStation(60,60);
+        createConvenienceStore(0,-100); createJewelryStore(-100,0); createBank(100,0); createConvenienceStore(0,100);
+        const bColors=[0x666666,0x777777,0x555555,0x888888,0x999999];
+        [[-100,-100],[-50,-100],[50,-100],[100,-100],[-100,-50],[100,-50],[-100,50],[100,50],[-100,100],[-50,100],[50,100],[100,100],[-140,0],[140,0],[0,-140],[0,140]].forEach(p=>{
+            createBuilding(p[0],p[1],15+Math.random()*10,15+Math.random()*10,20+Math.random()*30,bColors[Math.floor(Math.random()*bColors.length)]);
+        });
+        // 树
+        for(let i=0;i<30;i++){
+            const tx=(Math.random()-0.5)*300, tz=(Math.random()-0.5)*300;
+            let ok=true;
+            buildings.forEach(b=>{ if(Math.hypot(tx-b.position.x,tz-b.position.z)<15) ok=false; });
+            if(ok) createTree(tx,tz);
+        }
+        // 道路上不再刷新免费载具，所有汽车都需到黑市商店购买
+        buildNavGrid();
+        generateNPCs();
+        resetMissions();
+        updateUI(); updateWeaponUI(); animate();
+
+        // ==================== 标题界面：粒子背景 ====================
+        (function titleParticles() {
+            const cv = document.getElementById('titleParticles');
+            const ctx = cv.getContext('2d');
+            let W, H, particles = [];
+            function resize() {
+                W = cv.width = window.innerWidth;
+                H = cv.height = window.innerHeight;
+            }
+            resize();
+            window.addEventListener('resize', resize);
+            for (let i = 0; i < 80; i++) {
+                particles.push({
+                    x: Math.random(), y: Math.random(),
+                    r: Math.random() * 2 + 0.6,
+                    vy: (Math.random() * 0.0006 + 0.0002),
+                    vx: (Math.random() - 0.5) * 0.0004,
+                    warm: Math.random() > 0.45,
+                    a: Math.random() * 0.5 + 0.15,
+                    tw: Math.random() * 0.02 + 0.005
+                });
+            }
+            function draw() {
+                requestAnimationFrame(draw);
+                const screen = document.getElementById('startScreen');
+                if (screen.style.display === 'none') return; // 游戏开始后停止绘制
+                ctx.clearRect(0, 0, W, H);
+                particles.forEach(p => {
+                    p.y -= p.vy; p.x += p.vx; p.a += p.tw;
+                    if (p.y < -0.02) { p.y = 1.02; p.x = Math.random(); }
+                    if (p.x < -0.02) p.x = 1.02;
+                    if (p.x > 1.02) p.x = -0.02;
+                    const alpha = Math.max(0.06, Math.min(0.75, Math.abs(Math.sin(p.a)) * 0.6 + 0.1));
+                    ctx.fillStyle = p.warm ? `rgba(255,170,60,${alpha})` : `rgba(90,150,255,${alpha})`;
+                    ctx.beginPath();
+                    ctx.arc(p.x * W, p.y * H, p.r, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+            }
+            draw();
+        })();
+
+        // 操作说明展开/收起
+        document.getElementById('helpBtn').addEventListener('click', () => {
+            document.getElementById('titleControls').classList.toggle('open');
+        });
+
+        document.getElementById('startBtn').addEventListener('click',startGame);
+        document.getElementById('restartBtn').addEventListener('click',startGame);
+        document.getElementById('closeShopBtn').addEventListener('click',closeShop);
+        document.getElementById('closeMissionBtn').addEventListener('click',closeMissions);
+        document.getElementById('closeAchBtn').addEventListener('click',closeAchievements);
+
+    </script>
+</body>
+</html>
