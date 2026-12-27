@@ -10,7 +10,7 @@
 - 商店、任务系统、成就系统、小地图
 
 ## 在线游玩
-https://<你的用户名>.github.io/heist-simulator/
+https://xiaoxiao164.github.io/heist-simulator/
 
 或直接下载 `index.html` 用浏览器打开（需联网加载 Three.js CDN）。
 
